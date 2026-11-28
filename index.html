@@ -1199,6 +1199,7 @@ function viewHome() {
   <button class="qrbtn" data-act="qrScan"><span class="qi">${ico('qr')}</span><span class="grow"><b>Scanner le QR code de l’engin</b><span class="small muted">Sur la pochette jaune du tableau</span></span>${ico('chev', 'chev')}</button>
   <div class="sec-t"><b>Engins</b><span class="ln"></span>${IDX.open.length ? `<span>${IDX.open.length} défaut${IDX.open.length > 1 ? 's' : ''}</span>` : ''}</div>
   <div class="vgrid">${states.map(([v, s], i) => vCard(v, s, i)).join('')}</div>
+  ${manoeuvreCard()}
   <div style="height:30px"></div>`;
 }
 function vCard(v, s, i) {
@@ -1216,6 +1217,38 @@ function vCard(v, s, i) {
     <div class="vs">${pill}</div>
     <div class="vk">${s.last && s.last.cpt !== null ? nf(s.last.cpt) + ' ' + unit : '<span class="muted">Aucun relevé</span>'}</div>
   </button>`;
+}
+
+/* ---------- calendrier des manœuvres ---------- */
+const MANOEUVRES = [
+  ['2026-11', 'RCP adultes, enfants, nourrissons : nouvelles techniques'],
+  ['2026-12', 'Lot de sauvetage'],
+  ['2027-01', 'Fuite de gaz / feu de transformateur électrique'],
+  ['2027-02', 'Moyen d’extraction secourisme'],
+  ['2027-03', 'FMPA SUAP'],
+  ['2027-04', 'Technique d’épuisement / aspiration / révisions pompes COD1'],
+  ['2027-05', 'AVP haute vélocité'],
+  ['2027-06', 'FMPA FDF / incendie'],
+  ['2027-07', 'Saison feu de forêt'],
+  ['2027-08', 'Saison feu de forêt'],
+  ['2027-09', 'Danger du CO₂ plus manœuvre (vendanges)'],
+  ['2027-10', 'Progression avec ARI + techniques de lance'],
+  ['2027-11', 'Établissements spécifiques'],
+  ['2027-12', 'Nouveauté SUAP']
+];
+const moisCle = d => d.getFullYear() + '-' + p2(d.getMonth() + 1);
+function moisNom(k) { const t = new Date(+k.slice(0, 4), +k.slice(5) - 1, 1).toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' }); return t.charAt(0).toUpperCase() + t.slice(1); }
+function manoeuvreCard() {
+  const now = moisCle(new Date()), i = MANOEUVRES.findIndex(m => m[0] >= now);
+  if (i < 0) return '';
+  const [k, t] = MANOEUVRES[i], n = MANOEUVRES[i + 1];
+  return `<div class="sec-t"><b>Manœuvres</b><span class="ln"></span></div>
+  <button class="li" data-act="manoeuvres" style="width:100%;text-align:left"><div class="lic">${ico('note')}</div><div class="grow"><div class="small muted">${k === now ? 'Ce mois-ci' : 'Prochaine'} · ${moisNom(k)}</div><div class="lt" style="white-space:normal">${esc(t)}</div>${n ? `<div class="ls" style="white-space:normal">Ensuite : ${esc(n[1])}</div>` : ''}</div>${ico('chev', 'chev')}</button>`;
+}
+function manoeuvresSheet() {
+  const now = moisCle(new Date());
+  sheet(`<h3 style="margin:0 0 10px">Manœuvres 2026 - 2027</h3><div class="list">${MANOEUVRES.map(([k, t]) => `<div class="li"${k < now ? ' style="opacity:.5"' : ''}><div class="grow"><div class="small muted">${moisNom(k)}</div><div class="lt" style="white-space:normal">${esc(t)}</div></div>${k === now ? '<span class="pill ok">ce mois</span>' : ''}</div>`).join('')}</div>
+  <button class="btn ghost block" style="margin-top:12px" data-act="close">Fermer</button>`);
 }
 
 /* ---------- bilan de la garde ---------- */
@@ -2164,6 +2197,7 @@ async function printLabels() {
 const ACT = {
   close: closeSheet,
   nav: el => { closeSheet(); go(el.dataset.v); },
+  manoeuvres: () => manoeuvresSheet(),
   sync: () => sync(),
   flush: () => flush(),
   veh: el => { closeSheet(); go('veh', el.dataset.id); },
