@@ -135,7 +135,7 @@ svg{display:block}
 /* ---------- barre du bas ---------- */
 .nav{position:fixed;left:0;right:0;bottom:0;z-index:25;background:var(--glass);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);
   border-top:1px solid var(--line);padding:8px 8px calc(8px + var(--safe-b))}
-.nav .in{max-width:680px;margin:0 auto;display:grid;grid-template-columns:repeat(4,1fr)}
+.nav .in{max-width:680px;margin:0 auto;display:grid;grid-template-columns:repeat(5,1fr)}
 .nav button{display:flex;flex-direction:column;align-items:center;gap:3px;font-size:11.5px;font-weight:600;color:var(--mut2);padding:4px 0;position:relative}
 .nav button.on{color:var(--txt)}
 .nav button.on .ico{color:var(--red2)}
@@ -589,7 +589,8 @@ const IC = {
   wifi: '<path d="M1 1l22 22M16.7 11.1A11 11 0 0 1 19 12.6M5 12.6a11 11 0 0 1 5.2-2.5M10.7 5A16 16 0 0 1 22.6 9M1.4 9a16 16 0 0 1 4.4-2.8M8.5 16.1a5 5 0 0 1 7 0M12 20h.01"/>',
   qr: '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3zM20 14v.01M14 20h.01M17 20h4v-3"/>',
   print: '<path d="M6 9V2h12v7M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/>',
-  link: '<path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/>'
+  link: '<path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/>',
+  book: '<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/><path d="M9 7h7M9 11h5"/>'
 };
 const ico = (n, cls = '') => `<svg class="ico ${cls}" viewBox="0 0 24 24">${IC[n] || ''}</svg>`;
 
@@ -1001,6 +1002,7 @@ function render() {
     case 'historique': html = shell(viewHist()); break;
     case 'reglages': html = shell(viewReglages()); break;
     case 'eval': html = viewEval(); break;
+    case 'biblio': html = shell(typeof viewBiblio === 'function' ? viewBiblio() : skel(6)); break;
     default: S.view = 'home'; html = shell(viewHome());
   }
   app.innerHTML = html;
@@ -1065,7 +1067,7 @@ if (window.matchMedia) matchMedia('(prefers-color-scheme: light)').addEventListe
 function skel(n) { return Array.from({ length: n }, () => `<div class="sk" style="height:62px;margin-bottom:8px"></div>`).join(''); }
 function shell(inner) {
   const nOpen = IDX.open.length;
-  const nav = [['home', 'home', 'Accueil'], ['defauts', 'alert', 'Défauts'], ['historique', 'hist', 'Historique'], ['reglages', 'gear', 'Réglages']];
+  const nav = [['home', 'home', 'Accueil'], ['defauts', 'alert', 'Défauts'], ['historique', 'hist', 'Historique'], ['biblio', 'book', 'Biblio'], ['reglages', 'gear', 'Réglages']];
   return `
   <header class="top">
     ${EMBLEM}
@@ -1354,6 +1356,7 @@ function viewVeh() {
   <div class="list">${cs.slice(0, 12).map(c => ctrlRow(c, true)).join('') || '<div class="card muted small">Pas encore de montée enregistrée.</div>'}</div>
   ${FAT[v.type] ? `<div class="sec-t"><b>Armement type</b><span class="ln"></span>MAJ ${esc(FAT[v.type].maj)}</div>
     <button class="li" data-act="fatView" data-t="${esc(v.type)}"><div class="lic">${ico('box')}</div><div class="grow"><div class="lt">FAT ${esc(v.type)}</div><div class="ls">${esc(FAT[v.type].nom)}</div></div>${ico('chev', 'chev')}</button>` : ''}
+  ${typeof bibVehBlock === 'function' ? bibVehBlock(v) : ''}
   <div style="height:20px"></div>`;
 }
 function hygCard(v) {
@@ -1898,6 +1901,7 @@ function adminPanel() {
     <button class="li" data-act="admVeh"><div class="lic">${ico('truck')}</div><div class="grow"><div class="lt">Engins du centre</div><div class="ls">${vehs(true).length} engins · nom, plaque, type, niveaux</div></div>${ico('chev', 'chev')}</button>
     <button class="li" data-act="admPomp"><div class="lic">${ico('user')}</div><div class="grow"><div class="lt">Pompiers du centre</div><div class="ls">${pompiers().length} pompier${pompiers().length > 1 ? 's' : ''} · ajouter, supprimer, importer une liste</div></div>${ico('chev', 'chev')}</button>
     <button class="li" data-act="evList"><div class="lic">${ico('check')}</div><div class="grow"><div class="lt">Évaluation conducteur</div><div class="ls">Évaluer un pompier (COD1), historique, fiche à imprimer</div></div>${ico('chev', 'chev')}</button>
+    <button class="li" data-act="bibAdm"><div class="lic">${ico('book')}</div><div class="grow"><div class="lt">Bibliothèque</div><div class="ls">Liens des fiches (SDIS 34, FOD, GDO, GTO), PDF hors ligne</div></div>${ico('chev', 'chev')}</button>
     <button class="li" data-act="admCentre"><div class="lic">${ico('gear')}</div><div class="grow"><div class="lt">Centre et garde</div><div class="ls">Nom, heure de relève (${p2(S.conf.releve || 7)}h), code responsable</div></div>${ico('chev', 'chev')}</button>
     ${S.cfg.demo ? '' : `<button class="li" data-act="admLink"><div class="lic">${ico('link')}</div><div class="grow"><div class="lt">Activer un téléphone</div><div class="ls">QR code et lien à partager aux pompiers</div></div>${ico('chev', 'chev')}</button>`}
     <button class="li" data-act="admLabels"><div class="lic">${ico('qr')}</div><div class="grow"><div class="lt">Étiquettes QR des pochettes</div><div class="ls">Imprimer, personnage, anciens QR codes</div></div>${ico('chev', 'chev')}</button>
@@ -2084,7 +2088,7 @@ async function openQrScan(mode, vid) {
   layer.innerHTML = `<div class="scan">
     <video id="qrv" playsinline autoplay muted></video>
     <div class="frame sq"><div class="laser"></div></div>
-    <div class="tip" style="top:calc(30% - 86px)">${mode === 'assoc' ? 'Scanne l’ancien QR code<br>du ' + esc(veh(vid).nom) : 'Scanne le QR code de l’engin'}<small>${mode === 'assoc' ? 'Il ouvrira ensuite directement cet engin dans l’appli' : 'Celui collé sur la pochette jaune du tableau'}</small></div>
+    <div class="tip" style="top:calc(30% - 86px)">${mode === 'bib' ? 'Scanne le QR code de la fiche' : mode === 'assoc' ? 'Scanne l’ancien QR code<br>du ' + esc(veh(vid).nom) : 'Scanne le QR code de l’engin'}<small>${mode === 'bib' ? 'Sur le mur de la bibliothèque numérique' : mode === 'assoc' ? 'Il ouvrira ensuite directement cet engin dans l’appli' : 'Celui collé sur la pochette jaune du tableau'}</small></div>
     <div class="bar"><button class="rb" data-act="qrClose">${ico('x')}</button><span></span><span style="width:54px"></span></div>
   </div>`;
   let det = null;
@@ -2490,5 +2494,6 @@ if (S.cfg) sync(true);
 if ('serviceWorker' in navigator) window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
 </script>
 <script src="eval-conducteur.js"></script>
+<script src="bibliotheque.js"></script>
 </body>
 </html>

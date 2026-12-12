@@ -13,6 +13,7 @@ Chaque pompier se connecte avec son nom, choisit l'engin, scanne le compteur et 
 - **Hors ligne** : les montées restent sur le téléphone et partent dès que le réseau revient.
 - **QR codes des pochettes** : chaque engin a son lien direct (`…/#engin=vsav-215`). Les étiquettes à imprimer (6 × 9 cm, avec le personnage du centre) sont générées par l'appli. Les anciens QR codes (formulaires Google) restent reconnus par le scanner de l'appli une fois associés à leur engin.
 - **VSAV** : suivi du protocole hygiène n°2 (désinfection complète hebdomadaire).
+- **Bibliothèque** : le mur de QR codes du centre (Doctrine SDIS 34, FOD / NOD, GDO, GTO) dans un onglet, avec recherche, favoris et documents utiles sur la fiche de chaque engin. Un PDF joint par le responsable (`bibliotheque/<id>.pdf`) est gardé hors ligne pour les favoris.
 - **Responsable** (code) : engins, heure de relève, QR code d'activation des téléphones, étiquettes, export CSV.
 
 ## Stockage
@@ -41,4 +42,4 @@ assets/personnage-….jpg                       image des étiquettes
 
 Si le lien d'activation circule hors du centre : révoquer le jeton sur GitHub, en créer un nouveau, réactiver les téléphones.
 
-Fichiers : `index.html` (l'appli), `fat.js` (fiches armement type), `sw.js` (hors ligne), `manifest.webmanifest` + icônes (installation sur l'écran d'accueil).
+Fichiers : `index.html` (l'appli), `fat.js` (fiches armement type), `bibliotheque.js` (bibliothèque numérique), `sw.js` (hors ligne), `manifest.webmanifest` + icônes (installation sur l'écran d'accueil).

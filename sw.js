@@ -1,12 +1,12 @@
 /* Montée en véhicule : service worker pour l'installation et l'usage hors ligne */
-const CACHE = 'monter-vehicule-v17';
-const CORE = ['./', './index.html', './fat.js', './eval-conducteur.js', './manifest.webmanifest', './icon-192.png', './icon-512.png', './apple-touch-icon.png', './engins/ccf-825.webp', './engins/fpt-040.webp', './engins/vsrtu-070.webp', './engins/ccf-053.webp'];
+const CACHE = 'monter-vehicule-v18';
+const CORE = ['./', './index.html', './fat.js', './eval-conducteur.js', './bibliotheque.js', './manifest.webmanifest', './icon-192.png', './icon-512.png', './apple-touch-icon.png', './engins/ccf-825.webp', './engins/fpt-040.webp', './engins/vsrtu-070.webp', './engins/ccf-053.webp'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => Promise.all(CORE.map(u => c.add(u).catch(() => {})))).then(() => self.skipWaiting()));
 });
 self.addEventListener('activate', e => {
-  e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim()));
+  e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE && k !== 'mv-biblio').map(k => caches.delete(k)))).then(() => self.clients.claim()));
 });
 self.addEventListener('fetch', e => {
   const req = e.request, url = new URL(req.url);
