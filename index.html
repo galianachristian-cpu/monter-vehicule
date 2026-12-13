@@ -559,6 +559,8 @@ const loadScript = src => new Promise((ok, ko) => { if (document.querySelector(`
 async function sha256(t) { const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(t)); return [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join(''); }
 
 /* ---------- code responsable : empreinte salée (PBKDF2) + temporisation ---------- */
+// à garder identique au numéro de cache de sw.js (monter-vehicule-vNN)
+const APP_BUILD = 'v23 · 13 décembre 2026';
 const PIN_MIN = 6;
 const hex = b => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join('');
 async function pbkdf2(pin, saltHex) {
@@ -1920,7 +1922,8 @@ function viewReglages() {
   </div>
   <div class="sec-t"><b>Responsable</b><span class="ln"></span>${S.admin ? '<span class="pill ok">déverrouillé</span>' : ''}</div>
   ${S.admin ? adminPanel() : `<button class="li" data-act="adminAsk"><div class="lic">${ico('lock')}</div><div class="grow"><div class="lt">Espace responsable</div><div class="ls">Engins, activation des téléphones, export</div></div>${ico('chev', 'chev')}</button>`}
-  <p class="small muted" style="text-align:center;margin-top:26px">Montée en véhicule 1.0 · ${esc(S.conf.centre || '')}<br>FAT : SDIS 34 — GCO service opération</p>`;
+  <p class="small muted" style="text-align:center;margin-top:26px">Montée en véhicule 1.0 · ${esc(S.conf.centre || '')}<br>FAT : SDIS 34 — GCO service opération<br><b>Version ${APP_BUILD}</b></p>
+  <button class="btn ghost block" data-act="majApp">Mettre à jour l’application</button>`;
 }
 // ancienneté du jeton (renouvellement conseillé avant 1 an) ; pour un jeton déjà en place, le comptage part de la première ouverture de cette version
 const TOKEN_WARN_DAYS = 300;
@@ -2053,12 +2056,16 @@ async function savePompiers(list) {
 /* =====================================================================
    PLANNING VÉHICULES (espace responsable) : VTPL / VTP, un fichier par mois
    planning/AAAA-MM.json  { mois, jours: { "3": { vtpl:{nom,lieu,h}, vtp:{nom,lieu,h,nb} } } }
+   Les jours, week-ends et fériés sont calculés : le planning vaut pour n'importe quelle année.
    ===================================================================== */
 const PLAN_MOIS = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre'];
 const PLAN_J = ['Dim', 'Lun', 'Mar', 'Mer', 'Jeu', 'Ven', 'Sam'];
-const PLAN = { y: 0, m: 0, j: null, busy: false };
+const PLAN = { y: 0, m: 0, j: null, cur: null };
 const planKey = (y, m) => y + '-' + p2(m + 1);
 const planPath = k => 'planning/' + k + '.json';
+const planIso = dt => dt.getFullYear() + '-' + p2(dt.getMonth() + 1) + '-' + p2(dt.getDate());
+const planDate = iso => new Date(iso + 'T12:00');
+const planLong = iso => { const d = planDate(iso); return PLAN_J[d.getDay()] + ' ' + d.getDate() + ' ' + PLAN_MOIS[d.getMonth()]; };
 function paques(y) {
   const a = y % 19, b = Math.floor(y / 100), c = y % 100, d = Math.floor(b / 4), e = b % 4, f = Math.floor((b + 8) / 25), g = Math.floor((b - f + 1) / 3), h = (19 * a + b - d - g + 15) % 30, i = Math.floor(c / 4), k = c % 4, l = (32 + 2 * e + 2 * i - h - k) % 7, m = Math.floor((a + 11 * h + 22 * l) / 451);
   return new Date(y, Math.floor((h + l - 7 * m + 114) / 31) - 1, ((h + l - 7 * m + 114) % 31) + 1);
@@ -2070,7 +2077,8 @@ function feriesDe(y) {
   set(new Date(y, 10, 1), 'Toussaint'); set(new Date(y, 10, 11), 'Armistice'); set(new Date(y, 11, 25), 'Noël');
   return L;
 }
-const planVide = e => !e || (!(e.vtpl && (e.vtpl.nom || e.vtpl.lieu || e.vtpl.h)) && !(e.vtp && (e.vtp.nom || e.vtp.lieu || e.vtp.h || e.vtp.nb)));
+const planFull = x => x && (x.nom || x.lieu || x.h || x.nb);
+const planVide = e => !e || (!planFull(e.vtpl) && !planFull(e.vtp));
 async function planLire(k) {
   const p = planPath(k);
   try { const m = await Store().getMeta(p); if (m) { cachePut(p, m.s, m.j); return m.j.jours ? m.j : { mois: k, jours: {} }; } return { mois: k, jours: {} }; }
@@ -2086,28 +2094,49 @@ async function planModifier(k, fn) {
   treeAdd(p, s); cachePut(p, s, j);
   return j;
 }
+// liste de mois [[an, mois0]…] entre deux « AAAA-MM » (36 mois maximum)
+function planMois(a, b) {
+  if (!/^\d{4}-\d{2}$/.test(a || '') || !/^\d{4}-\d{2}$/.test(b || '') || b < a) return null;
+  const out = []; let y = +a.slice(0, 4), m = +a.slice(5) - 1; const yb = +b.slice(0, 4), mb = +b.slice(5) - 1;
+  while ((y < yb || (y === yb && m <= mb)) && out.length < 36) { out.push([y, m]); if (++m > 11) { m = 0; y++; } }
+  return (y < yb || (y === yb && m <= mb)) ? null : out;
+}
+// saison de planning : novembre → octobre (0 = en cours, 1 = suivante)
+function planSaison(o) { const n = new Date(); const y = (n.getMonth() >= 10 ? n.getFullYear() : n.getFullYear() - 1) + o; return [planKey(y, 10), planKey(y + 1, 9)]; }
+async function planLireMois(list) { return Promise.all(list.map(([y, m]) => planLire(planKey(y, m)).catch(() => ({ mois: planKey(y, m), jours: {} })))); }
+
+/* ---------- vue du mois ---------- */
 async function planSheet(y, m) {
   if (y === undefined) { const n = new Date(); y = PLAN.y || n.getFullYear(); m = PLAN.y ? PLAN.m : n.getMonth(); }
   PLAN.y = y; PLAN.m = m; PLAN.j = null;
   sheet(`<h3>Planning véhicules</h3><div class="sk" style="height:300px"></div>`);
   let j; try { j = await planLire(planKey(y, m)); } catch (e) { sheet(`<h3>Planning véhicules</h3><p class="muted">Lecture impossible : ${esc(e.message || '')}</p><button class="btn ghost block" data-act="close">Fermer</button>`); return; }
   PLAN.cur = j;
-  const nd = new Date(y, m + 1, 0).getDate(), fer = feriesDe(y);
+  const nd = new Date(y, m + 1, 0).getDate(), fer = feriesDe(y), now = new Date();
   const cel = (a, b) => a ? `<b>${esc(a)}</b>${b ? '<br><span class="muted small">' + esc(b) + '</span>' : ''}` : '';
   const rows = Array.from({ length: nd }, (_, i) => {
     const d = i + 1, dt = new Date(y, m, d), we = dt.getDay() === 0 || dt.getDay() === 6, f = fer[m + '-' + d], e = j.jours[d] || {}, a = e.vtpl || {}, b = e.vtp || {};
-    return `<button class="li" data-act="planDay" data-d="${d}" style="margin-bottom:4px;padding:8px 10px;${we || f ? 'background:rgba(127,127,127,.16)' : ''}">
-      <div style="width:74px;flex:none;text-align:left"><b>${PLAN_J[dt.getDay()]} ${d}</b>${f ? `<br><span class="muted small" style="white-space:nowrap;font-size:11px">${esc(f)}</span>` : ''}</div>
-      <div class="grow" style="text-align:left;min-width:0">${cel([a.nom, a.lieu].filter(Boolean).join(' · '), a.h) ? '<span class="pill ok">VTPL</span> ' + cel([a.nom, a.lieu].filter(Boolean).join(' · '), a.h) : ''}${(a.nom || a.lieu || a.h) && (b.nom || b.lieu || b.h) ? '<br>' : ''}${(b.nom || b.lieu || b.h) ? '<span class="pill">VTP</span> ' + cel([b.nom, b.lieu].filter(Boolean).join(' · ') + (b.nb ? ' (' + b.nb + ' pers.)' : ''), b.h) : ''}</div>${ico('chev', 'chev')}</button>`;
+    const today = now.getFullYear() === y && now.getMonth() === m && now.getDate() === d;
+    return `<button class="li" data-act="planDay" data-d="${d}" ${today ? 'data-today="1"' : ''} style="margin-bottom:4px;padding:8px 10px;${we || f ? 'background:rgba(127,127,127,.16);' : ''}${today ? 'box-shadow:inset 0 0 0 2px var(--red);' : ''}">
+      <div style="width:74px;flex:none;text-align:left"><b>${PLAN_J[dt.getDay()]} ${d}</b>${today ? '<br><span class="pill" style="font-size:10px">aujourd’hui</span>' : ''}${f ? `<br><span class="muted small" style="white-space:nowrap;font-size:11px">${esc(f)}</span>` : ''}</div>
+      <div class="grow" style="text-align:left;min-width:0">${planFull(a) ? '<span class="pill ok">VTPL</span> ' + cel([a.nom, a.lieu].filter(Boolean).join(' · '), a.h) : ''}${planFull(a) && planFull(b) ? '<br>' : ''}${planFull(b) ? '<span class="pill">VTP</span> ' + cel([b.nom, b.lieu].filter(Boolean).join(' · ') + (b.nb ? ' (' + b.nb + ' pers.)' : ''), b.h) : ''}</div>${ico('chev', 'chev')}</button>`;
   }).join('');
+  const yrs = []; for (let k = Math.min(y, now.getFullYear()) - 3; k <= Math.max(y, now.getFullYear()) + 6; k++) yrs.push(k);
   sheet(`<h3>Planning véhicules</h3>
-  <div style="display:flex;align-items:center;justify-content:space-between;margin:4px 0 10px"><button class="btn ghost" data-act="planNav" data-o="-1">‹</button><b style="text-transform:capitalize">${PLAN_MOIS[m]} ${y}</b><button class="btn ghost" data-act="planNav" data-o="1">›</button></div>
+  <div style="display:flex;align-items:center;justify-content:space-between;margin:4px 0 8px"><button class="btn ghost" data-act="planNav" data-o="-1">‹</button><b style="text-transform:capitalize">${PLAN_MOIS[m]} ${y}</b><button class="btn ghost" data-act="planNav" data-o="1">›</button></div>
+  <div style="display:flex;gap:6px;margin-bottom:8px"><select class="inp" id="pg-m" style="flex:2">${PLAN_MOIS.map((n, i) => `<option value="${i}" ${i === m ? 'selected' : ''}>${n}</option>`).join('')}</select><select class="inp" id="pg-y" style="flex:1.2">${yrs.map(k => `<option ${k === y ? 'selected' : ''}>${k}</option>`).join('')}</select><button class="btn ghost" data-act="planGo">Aller</button></div>
   <p class="muted small" style="margin-top:0"><b>VTPL</b> : formation, déplacement selon la distance. <b>VTP</b> : ramassage en formation de plusieurs pompiers, déplacement de personnels, transport JSP. Touche un jour pour le remplir.</p>
-  <div style="max-height:46vh;overflow:auto;margin-bottom:10px">${rows}</div>
+  <div id="pl-list" style="max-height:40vh;overflow:auto;margin-bottom:10px">${rows}</div>
   <button class="btn block" data-act="planRange">${ico('plus')} Réserver sur plusieurs jours</button>
-  <button class="btn ghost block" style="margin-top:6px" data-act="planPrint">${ico('print')} Imprimer ce mois</button>
+  <div style="display:flex;gap:6px;margin-top:6px"><button class="btn ghost" style="flex:1" data-act="planUpcoming">À venir</button><button class="btn ghost" style="flex:1" data-act="planYear">Vue annuelle</button></div>
+  <button class="btn ghost block" style="margin-top:6px" data-act="planPrintMenu">${ico('print')} Imprimer / exporter…</button>
+  <button class="btn ghost block" style="margin-top:6px" data-act="planCopyPrev">Copier ce mois de l’an dernier</button>
   <button class="btn ghost block" style="margin-top:6px" data-act="close">Fermer</button>`);
+  const box = $('#pl-list'), t = box && box.querySelector('[data-today]'); if (t) box.scrollTop = Math.max(0, t.offsetTop - 70);
 }
+function planGo() { planSheet(+$('#pg-y').value, +$('#pg-m').value); }
+
+/* ---------- saisie d'un jour ---------- */
 function planDaySheet(d) {
   PLAN.j = d; const e = (PLAN.cur && PLAN.cur.jours[d]) || {}, a = e.vtpl || {}, b = e.vtp || {}, dt = new Date(PLAN.y, PLAN.m, d);
   sheet(`<h3>${PLAN_J[dt.getDay()]} ${d} ${PLAN_MOIS[PLAN.m]} ${PLAN.y}</h3>
@@ -2124,37 +2153,6 @@ function planDaySheet(d) {
   <button class="btn ghost block" style="margin-top:6px" data-act="planDayClear">${ico('trash')} Vider ce jour</button>
   <button class="btn ghost block" style="margin-top:6px" data-act="planBack">Retour</button>`);
 }
-function planRangeSheet() {
-  const iso = (y, m, d) => y + '-' + p2(m + 1) + '-' + p2(d);
-  sheet(`<h3>Réserver sur plusieurs jours</h3>
-  <label class="fld"><span>Véhicule</span><select class="inp" id="pr-t"><option value="vtpl">VTPL (formation, déplacement)</option><option value="vtp">VTP (ramassage, personnels, JSP)</option></select></label>
-  <label class="fld"><span>Nom</span><input class="inp" id="pr-nom"></label>
-  <label class="fld"><span>Lieu / motif</span><input class="inp" id="pr-lieu"></label>
-  <label class="fld"><span>Du</span><input class="inp" type="date" id="pr-a" value="${iso(PLAN.y, PLAN.m, 1)}"></label>
-  <label class="fld"><span>Au</span><input class="inp" type="date" id="pr-b" value="${iso(PLAN.y, PLAN.m, 1)}"></label>
-  <label class="fld"><span>Heure de départ (1er jour)</span><input class="inp" type="time" id="pr-ha"></label>
-  <label class="fld"><span>Heure de retour (dernier jour)</span><input class="inp" type="time" id="pr-hb"></label>
-  <label class="fld"><span>Nombre de personnes (VTP)</span><input class="inp" id="pr-nb" inputmode="numeric"></label>
-  <button class="btn red block" data-act="planRangeSave">Enregistrer</button>
-  <button class="btn ghost block" style="margin-top:6px" data-act="planBack">Retour</button>`);
-}
-async function planRangeSave() {
-  const t = $('#pr-t').value, nom = $('#pr-nom').value.trim(), lieu = $('#pr-lieu').value.trim(), a = $('#pr-a').value, b = $('#pr-b').value, ha = $('#pr-ha').value, hb = $('#pr-hb').value, nb = $('#pr-nb').value.trim();
-  if (!a || !b || b < a) { toast('Dates incorrectes', true); return; }
-  if (!nom && !lieu) { toast('Indique un nom ou un lieu', true); return; }
-  const h = x => x.replace(':', 'h'), da = new Date(a + 'T12:00'), db = new Date(b + 'T12:00');
-  if ((db - da) / 864e5 > 92) { toast('92 jours maximum d’un coup', true); return; }
-  const parMois = {};
-  for (let d = new Date(da); d <= db; d.setDate(d.getDate() + 1)) {
-    const k = planKey(d.getFullYear(), d.getMonth()), prem = d.getTime() === da.getTime(), dern = d.getTime() === db.getTime();
-    const hh = prem && dern ? [ha && h(ha), hb && h(hb)].filter(Boolean).join(' – ') : prem ? (ha ? 'dès ' + h(ha) : 'départ') : dern ? (hb ? 'jusqu’à ' + h(hb) : 'retour') : 'journée';
-    (parMois[k] = parMois[k] || []).push([d.getDate(), hh]);
-  }
-  try {
-    for (const k of Object.keys(parMois)) await planModifier(k, J => parMois[k].forEach(([d, hh]) => { const e = J[d] = J[d] || {}; e[t] = Object.assign({}, e[t], { nom, lieu, h: hh }, t === 'vtp' ? { nb } : {}); }));
-    toast('Planning enregistré'); planSheet(PLAN.y, PLAN.m);
-  } catch (e) { toast(e.message || 'Enregistrement impossible', true); }
-}
 async function planDaySave() {
   const d = PLAN.j, v = id => $(id).value.trim();
   try {
@@ -2166,19 +2164,126 @@ async function planDayClear() {
   if (!confirm('Vider ce jour ?')) return;
   try { await planModifier(planKey(PLAN.y, PLAN.m), J => { delete J[PLAN.j]; }); planSheet(PLAN.y, PLAN.m); } catch (e) { toast(e.message || 'Impossible', true); }
 }
-function planPrint() {
-  const y = PLAN.y, m = PLAN.m, j = (PLAN.cur && PLAN.cur.jours) || {}, nd = new Date(y, m + 1, 0).getDate(), fer = feriesDe(y);
-  const w = window.open('', '_blank'); if (!w) { toast('Autorise les fenêtres pour imprimer', true); return; }
-  const rh = (239.6 / nd).toFixed(3);    // les lignes se répartissent sur toute la hauteur de la page, comme sur la feuille d'origine
-  const rows = Array.from({ length: nd }, (_, i) => {
-    const d = i + 1, dt = new Date(y, m, d), f = fer[m + '-' + d], g = dt.getDay() === 0 || dt.getDay() === 6 || f, e = j[d] || {}, a = e.vtpl || {}, b = e.vtp || {};
-    return `<tr class="${g ? 'g' : ''}" style="height:${rh}mm"><th>${PLAN_J[dt.getDay()]} ${d}</th><td>${a.nom ? esc(a.nom) : (f ? `<i>${esc(f)}</i>` : '')}</td><td>${esc(a.lieu || '')}</td><td>${esc(a.h || '')}</td><td class="s">${esc(b.nom || '')}</td><td>${esc(b.lieu || '')}</td><td>${esc(b.h || '')}</td><td>${esc(b.nb || '')}</td></tr>`;
+
+/* ---------- réservation sur plusieurs jours, avec répétition et alerte de conflit ---------- */
+function planRangeSheet() {
+  const d0 = planIso(new Date(PLAN.y, PLAN.m, 1));
+  sheet(`<h3>Réserver sur plusieurs jours</h3>
+  <label class="fld"><span>Véhicule</span><select class="inp" id="pr-t"><option value="vtpl">VTPL (formation, déplacement)</option><option value="vtp">VTP (ramassage, personnels, JSP)</option></select></label>
+  <label class="fld"><span>Nom</span><input class="inp" id="pr-nom"></label>
+  <label class="fld"><span>Lieu / motif</span><input class="inp" id="pr-lieu"></label>
+  <label class="fld"><span>Du</span><input class="inp" type="date" id="pr-a" value="${d0}"></label>
+  <label class="fld"><span>Au</span><input class="inp" type="date" id="pr-b" value="${d0}"></label>
+  <label class="fld"><span>Heure de départ (1er jour)</span><input class="inp" type="time" id="pr-ha"></label>
+  <label class="fld"><span>Heure de retour (dernier jour)</span><input class="inp" type="time" id="pr-hb"></label>
+  <label class="fld"><span>Nombre de personnes (VTP)</span><input class="inp" id="pr-nb" inputmode="numeric"></label>
+  <div class="sec-t"><b>Répétition</b><span class="ln"></span></div>
+  <label class="fld"><span>Répéter</span><select class="inp" id="pr-rep"><option value="">Une seule fois</option><option value="7">Chaque semaine</option><option value="14">Toutes les 2 semaines</option><option value="m">Chaque mois (même date)</option></select></label>
+  <label class="fld"><span>Jusqu’au (si répétition)</span><input class="inp" type="date" id="pr-until"></label>
+  <button class="btn red block" data-act="planRangeSave">Enregistrer</button>
+  <button class="btn ghost block" style="margin-top:6px" data-act="planBack">Retour</button>`);
+}
+async function planRangeSave() {
+  const t = $('#pr-t').value, nom = $('#pr-nom').value.trim(), lieu = $('#pr-lieu').value.trim(), a = $('#pr-a').value, b = $('#pr-b').value, ha = $('#pr-ha').value, hb = $('#pr-hb').value, nb = $('#pr-nb').value.trim(), rep = $('#pr-rep').value, until = $('#pr-until').value;
+  if (!a || !b || b < a) { toast('Dates incorrectes', true); return; }
+  if (!nom && !lieu) { toast('Indique un nom ou un lieu', true); return; }
+  if (rep && (!until || until < a)) { toast('Indique la date de fin de la répétition', true); return; }
+  const h = x => x.replace(':', 'h'), da = planDate(a), db = planDate(b), n = Math.round((db - da) / 864e5);
+  if (n > 92) { toast('92 jours maximum par réservation', true); return; }
+  // occurrences : la période décalée d'une semaine, de deux semaines ou d'un mois à chaque fois
+  const decale = (dt, k) => { const x = new Date(dt); if (rep === 'm') { const j0 = x.getDate(); x.setDate(1); x.setMonth(x.getMonth() + k); x.setDate(Math.min(j0, new Date(x.getFullYear(), x.getMonth() + 1, 0).getDate())); } else x.setDate(x.getDate() + k * +rep); return x; };
+  const jours = {};   // 'AAAA-MM-JJ' → horaires
+  for (let k = 0; k < (rep ? 60 : 1); k++) {
+    const s = rep ? decale(da, k) : da; if (rep && planIso(s) > until) break;
+    for (let i = 0; i <= n; i++) {
+      const d = new Date(s); d.setDate(d.getDate() + i);
+      const prem = i === 0, dern = i === n;
+      jours[planIso(d)] = prem && dern ? [ha && h(ha), hb && h(hb)].filter(Boolean).join(' – ') : prem ? (ha ? 'dès ' + h(ha) : 'départ') : dern ? (hb ? 'jusqu’à ' + h(hb) : 'retour') : 'journée';
+    }
+  }
+  const dates = Object.keys(jours).sort();
+  if (dates.length > 400) { toast('Trop de jours d’un coup (400 maximum)', true); return; }
+  const parMois = {}; dates.forEach(i => { (parMois[i.slice(0, 7)] = parMois[i.slice(0, 7)] || []).push(i); });
+  try {
+    // alerte de conflit : le même véhicule déjà réservé par quelqu'un d'autre ces jours-là
+    const ks = Object.keys(parMois), data = await Promise.all(ks.map(k => planLire(k))), conf = [];
+    ks.forEach((k, ix) => parMois[k].forEach(i => { const o = (data[ix].jours[+i.slice(8)] || {})[t]; if (planFull(o) && (o.nom || o.lieu) && (o.nom !== nom || o.lieu !== lieu)) conf.push(planLong(i) + ' : ' + [o.nom, o.lieu].filter(Boolean).join(' · ')); }));
+    if (conf.length && !confirm('Conflit : ' + t.toUpperCase() + ' est déjà réservé' + (conf.length > 1 ? ' (' + conf.length + ' jours)' : '') + ' :\n• ' + conf.slice(0, 4).join('\n• ') + (conf.length > 4 ? '\n• …' : '') + '\n\nRemplacer ces réservations ?')) return;
+    for (const k of ks) await planModifier(k, J => parMois[k].forEach(i => { const d = +i.slice(8), e = J[d] = J[d] || {}; e[t] = Object.assign({}, e[t], { nom, lieu, h: jours[i] }, t === 'vtp' ? { nb } : {}); }));
+    toast(dates.length + ' jour' + (dates.length > 1 ? 's' : '') + ' enregistré' + (dates.length > 1 ? 's' : '')); planSheet(PLAN.y, PLAN.m);
+  } catch (e) { toast(e.message || 'Enregistrement impossible', true); }
+}
+
+/* ---------- à venir ---------- */
+async function planUpcoming() {
+  sheet(`<h3>À venir</h3><div class="sk" style="height:200px"></div>`);
+  const n = new Date(), k0 = planKey(n.getFullYear(), n.getMonth()), t0 = planIso(n);
+  const ks = new Set([k0]); S.tree.forEach(x => { const m = x.p.match(/^planning\/(\d{4}-\d{2})\.json$/); if (m && m[1] >= k0) ks.add(m[1]); });
+  const list = [...ks].sort().slice(0, 24), data = await Promise.all(list.map(k => planLire(k).catch(() => ({ jours: {} }))));
+  const items = [];
+  list.forEach((k, ix) => Object.keys(data[ix].jours).forEach(d => ['vtpl', 'vtp'].forEach(t => { const o = data[ix].jours[d][t]; const iso = k + '-' + p2(+d); if (planFull(o) && iso >= t0) items.push({ iso, t, nom: o.nom || '', lieu: o.lieu || '', h: o.h || '', nb: o.nb || '' }); })));
+  // regroupe les jours qui se suivent (même véhicule, même nom, même lieu)
+  items.sort((x, y) => (x.t + x.nom + x.lieu + x.iso).localeCompare(y.t + y.nom + y.lieu + y.iso));
+  const gr = [];
+  items.forEach(it => { const g = gr[gr.length - 1], veille = g && new Date(planDate(g.b).getTime() + 864e5); if (g && g.t === it.t && g.nom === it.nom && g.lieu === it.lieu && planIso(veille) === it.iso) { g.b = it.iso; g.hb = it.h; } else gr.push({ t: it.t, nom: it.nom, lieu: it.lieu, a: it.iso, b: it.iso, ha: it.h, hb: it.h, nb: it.nb }); });
+  gr.sort((x, y) => x.a.localeCompare(y.a) || x.t.localeCompare(y.t));
+  const rows = gr.slice(0, 60).map(g => `<button class="li" data-act="planOpen" data-k="${g.a.slice(0, 7)}" style="margin-bottom:6px;text-align:left"><div class="grow"><div class="lt"><span class="pill ${g.t === 'vtpl' ? 'ok' : ''}">${g.t.toUpperCase()}</span> ${esc([g.nom, g.lieu].filter(Boolean).join(' · '))}${g.nb ? ' (' + esc(g.nb) + ' pers.)' : ''}</div><div class="ls">${g.a === g.b ? planLong(g.a) + (g.ha ? ' · ' + esc(g.ha) : '') : 'du ' + planLong(g.a) + (g.ha ? ' (' + esc(g.ha) + ')' : '') + ' au ' + planLong(g.b) + (g.hb ? ' (' + esc(g.hb) + ')' : '')}</div></div>${ico('chev', 'chev')}</button>`).join('');
+  sheet(`<h3>À venir</h3>${rows || '<p class="muted">Aucune réservation à venir.</p>'}
+  <button class="btn ghost block" style="margin-top:6px" data-act="planBack">Retour</button>`);
+}
+
+/* ---------- vue annuelle ---------- */
+async function planYearSheet(y) {
+  y = y || PLAN.y || new Date().getFullYear(); PLAN.yy = y;
+  sheet(`<h3>Planning ${y}</h3><div class="sk" style="height:300px"></div>`);
+  const data = await planLireMois(Array.from({ length: 12 }, (_, m) => [y, m])), fer = feriesDe(y), now = planIso(new Date());
+  const BL = '#1f4e8c', GR = '#2e7d4f';
+  const mini = data.map((j, m) => {
+    const nd = new Date(y, m + 1, 0).getDate(), off = (new Date(y, m, 1).getDay() + 6) % 7;
+    let cells = '<i></i>'.repeat(off);
+    for (let d = 1; d <= nd; d++) {
+      const e = j.jours[d] || {}, a = planFull(e.vtpl), b = planFull(e.vtp), dt = new Date(y, m, d), g = dt.getDay() === 0 || dt.getDay() === 6 || fer[m + '-' + d];
+      const bg = a && b ? `linear-gradient(135deg,${BL} 50%,${GR} 50%)` : a ? BL : b ? GR : '', today = planIso(dt) === now;
+      cells += `<i style="${bg ? 'background:' + bg + ';color:#fff;font-weight:700;' : g ? 'color:var(--mut,#888);' : ''}${today ? 'outline:2px solid var(--red);' : ''}border-radius:3px;font-style:normal">${d}</i>`;
+    }
+    return `<button data-act="planGoM" data-y="${y}" data-m="${m}" class="li" style="display:block;padding:6px;text-align:left"><b style="text-transform:capitalize;font-size:12px">${PLAN_MOIS[m]}</b><div style="display:grid;grid-template-columns:repeat(7,1fr);gap:1px;font-size:9px;text-align:center;margin-top:3px">${cells}</div></button>`;
   }).join('');
-  w.document.open();
-  w.document.write(`<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"><title>Planning véhicules — ${PLAN_MOIS[m]} ${y}</title><style>
+  sheet(`<h3>Planning ${y}</h3>
+  <div style="display:flex;align-items:center;justify-content:space-between;margin:4px 0 8px"><button class="btn ghost" data-act="planYearNav" data-o="-1">‹</button><b>${y}</b><button class="btn ghost" data-act="planYearNav" data-o="1">›</button></div>
+  <p class="small muted" style="margin-top:0"><span style="background:${BL};color:#fff;padding:0 6px;border-radius:3px">VTPL</span> <span style="background:${GR};color:#fff;padding:0 6px;border-radius:3px">VTP</span> <span style="background:linear-gradient(135deg,${BL} 50%,${GR} 50%);color:#fff;padding:0 6px;border-radius:3px">les deux</span> · touche un mois pour l’ouvrir</p>
+  <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;max-height:54vh;overflow:auto;margin-bottom:10px">${mini}</div>
+  <button class="btn ghost block" data-act="planBack">Retour</button>`);
+}
+
+/* ---------- copier le mois de l'an dernier ---------- */
+async function planCopyPrev() {
+  const k0 = planKey(PLAN.y - 1, PLAN.m), nd = new Date(PLAN.y, PLAN.m + 1, 0).getDate();
+  let src; try { src = await planLire(k0); } catch (e) { toast('Lecture impossible', true); return; }
+  const cur = PLAN.cur ? PLAN.cur.jours : {}, add = [];
+  Object.keys(src.jours).forEach(d => { if (+d > nd) return; ['vtpl', 'vtp'].forEach(t => { const o = src.jours[d][t]; if (planFull(o) && !planFull((cur[d] || {})[t])) add.push([d, t, o]); }); });
+  if (!add.length) { toast('Rien à copier de ' + PLAN_MOIS[PLAN.m] + ' ' + (PLAN.y - 1), true); return; }
+  if (!confirm('Copier ' + add.length + ' réservation' + (add.length > 1 ? 's' : '') + ' de ' + PLAN_MOIS[PLAN.m] + ' ' + (PLAN.y - 1) + ' vers ' + PLAN_MOIS[PLAN.m] + ' ' + PLAN.y + ' (mêmes dates du mois) ?\nLes jours déjà remplis ne sont pas touchés.')) return;
+  try { await planModifier(planKey(PLAN.y, PLAN.m), J => add.forEach(([d, t, o]) => { const e = J[d] = J[d] || {}; if (!planFull(e[t])) e[t] = Object.assign({}, o); })); toast('Copié'); planSheet(PLAN.y, PLAN.m); }
+  catch (e) { toast(e.message || 'Copie impossible', true); }
+}
+
+/* ---------- imprimer / exporter une période ---------- */
+function planPrintSheet() {
+  const k = planKey(PLAN.y, PLAN.m);
+  sheet(`<h3>Imprimer / exporter</h3>
+  <label class="fld"><span>Du mois</span><input class="inp" type="month" id="pp-a" value="${k}"></label>
+  <label class="fld"><span>Au mois</span><input class="inp" type="month" id="pp-b" value="${k}"></label>
+  <div style="display:flex;gap:6px;margin-bottom:10px;flex-wrap:wrap"><button class="btn ghost" data-act="planPreset" data-o="m">Ce mois</button><button class="btn ghost" data-act="planPreset" data-o="0">Saison en cours</button><button class="btn ghost" data-act="planPreset" data-o="1">Saison suivante</button></div>
+  <p class="small muted" style="margin-top:0">Une saison va de novembre à octobre (12 feuilles). Les mois sans réservation sortent vierges, avec les week-ends et jours fériés déjà grisés. 36 mois maximum.</p>
+  <button class="btn red block" data-act="planPrintGo">${ico('print')} Imprimer</button>
+  <button class="btn block" style="margin-top:6px" data-act="planCsvGo">${ico('dl')} Exporter en tableur (CSV)</button>
+  <button class="btn ghost block" style="margin-top:6px" data-act="planBack">Retour</button>`);
+}
+function planPreset(o) { const v = o === 'm' ? [planKey(PLAN.y, PLAN.m), planKey(PLAN.y, PLAN.m)] : planSaison(+o); $('#pp-a').value = v[0]; $('#pp-b').value = v[1]; }
+const PLAN_PRINT_CSS = `
   @page{size:A4;margin:0}*{box-sizing:border-box}html,body{margin:0}body{font-family:Arial,Helvetica,sans-serif;color:#000;-webkit-print-color-adjust:exact;print-color-adjust:exact}
   .bar{padding:10px;text-align:center;background:#f3f3f3}.bar button{font-size:16px;padding:8px 16px;border:0;border-radius:8px;background:#c8102e;color:#fff;font-weight:700}@media print{.bar{display:none}}
-  .pg{width:210mm;margin:0 auto;padding:6.9mm 7mm 0;height:297mm;overflow:hidden}
+  .pg{width:210mm;margin:0 auto;padding:6.9mm 7mm 0;height:296mm;overflow:hidden;break-after:page;page-break-after:always}.pg:last-child{break-after:auto;page-break-after:auto}
   h1{margin:0;height:9.2mm;padding:0 3.9mm;background:#c8102e;color:#fff;font-size:16pt;display:flex;justify-content:space-between;align-items:center;border:.3mm solid #c8102e}h1 span{font-size:8.5pt;font-weight:400}
   .r{border:2px solid #000;background:#fff6dc;margin:1.5mm 0 1.8mm;padding:1.1mm 3mm;font-size:9.6pt;line-height:1.15;height:15.2mm}.r h2{margin:0 0 .6mm;font-size:10pt}.r b{display:inline-block;width:12.2mm}.r .a{color:#1f4e8c}.r .c{color:#2e7d4f}
   table{width:196mm;border-collapse:collapse;table-layout:fixed;border:2px solid #000}tbody tr:last-child th,tbody tr:last-child td{border-bottom:2px solid #000}tbody th:first-child,thead tr:last-child th:first-child{border-left:2px solid #000}tbody td:last-child,thead tr:last-child th:last-child{border-right:2px solid #000}
@@ -2188,15 +2293,42 @@ function planPrint() {
   thead th{text-align:center;font-weight:700;background:#d9d9d9;font-size:7.4pt}
   thead tr:first-child th{height:5.4mm;font-size:10.6pt;color:#fff;border:1px solid #fff}thead tr:first-child th:first-child{background:#fff;border:0}
   thead .a{background:#1f4e8c!important}thead .b{background:#2e7d4f!important}
-  thead tr:last-child th{height:4.7mm}thead tr:last-child th.s{border-left:2px solid #000}
-  .n{font-size:7.5pt;color:#777;margin-top:1.6mm}</style></head><body><div class="bar"><button onclick="print()">Imprimer</button></div>
-  <div class="pg"><h1>PLANNING VÉHICULES — ${PLAN_MOIS[m].toUpperCase()} ${y}<span>SDIS 34 · CIS Cruzy-Quarante</span></h1>
+  thead tr:last-child th{height:4.7mm}
+  .n{font-size:7.5pt;color:#777;margin-top:1.6mm}`;
+function planPage(y, m, j) {
+  const nd = new Date(y, m + 1, 0).getDate(), fer = feriesDe(y), rh = (239.6 / nd).toFixed(3);   // les lignes se répartissent sur toute la hauteur, comme sur la feuille d'origine
+  const rows = Array.from({ length: nd }, (_, i) => {
+    const d = i + 1, dt = new Date(y, m, d), f = fer[m + '-' + d], g = dt.getDay() === 0 || dt.getDay() === 6 || f, e = j[d] || {}, a = e.vtpl || {}, b = e.vtp || {};
+    return `<tr class="${g ? 'g' : ''}" style="height:${rh}mm"><th>${PLAN_J[dt.getDay()]} ${d}</th><td>${a.nom ? esc(a.nom) : (f ? `<i>${esc(f)}</i>` : '')}</td><td>${esc(a.lieu || '')}</td><td>${esc(a.h || '')}</td><td class="s">${esc(b.nom || '')}</td><td>${esc(b.lieu || '')}</td><td>${esc(b.h || '')}</td><td>${esc(b.nb || '')}</td></tr>`;
+  }).join('');
+  return `<div class="pg"><h1>PLANNING VÉHICULES — ${PLAN_MOIS[m].toUpperCase()} ${y}<span>SDIS 34 · CIS Cruzy-Quarante</span></h1>
   <div class="r"><h2>RÈGLE D’ATTRIBUTION (validée par le chef de centre)</h2><div><b class="a">VTPL :</b>formation, déplacement selon la distance.</div><div><b class="c">VTP :</b>ramassage en formation de plusieurs pompiers, déplacement de personnels, transport JSP.</div></div>
   <table><colgroup><col style="width:17mm"><col style="width:32.3mm"><col style="width:35.6mm"><col style="width:21.8mm"><col style="width:29.4mm"><col style="width:29.4mm"><col style="width:18.9mm"><col style="width:11.6mm"></colgroup>
   <thead><tr><th></th><th class="a" colspan="3">VTPL&nbsp; (formation · déplacement)</th><th class="b s" colspan="4">VTP&nbsp; (ramassage · personnel · JSP)</th></tr><tr><th>Jour</th><th>Nom</th><th>Lieu / motif</th><th>Horaires</th><th class="s">Nom(s)</th><th>Lieu / motif</th><th>Horaires</th><th>Nb</th></tr></thead>
-  <tbody>${rows}</tbody></table><div class="n">Inscrire NOM + lieu. VTP : tous les noms + nombre de pers. Grisé : week-end / férié. Annulation : barrer la ligne. Conflit : voir le chef de centre.</div></div></body></html>`);
-  w.document.close();
+  <tbody>${rows}</tbody></table><div class="n">Inscrire NOM + lieu. VTP : tous les noms + nombre de pers. Grisé : week-end / férié. Annulation : barrer la ligne. Conflit : voir le chef de centre.</div></div>`;
 }
+async function planPrintGo() {
+  const list = planMois($('#pp-a').value, $('#pp-b').value); if (!list) { toast('Période incorrecte (36 mois maximum)', true); return; }
+  const w = window.open('', '_blank'); if (!w) { toast('Autorise les fenêtres pour imprimer', true); return; }   // ouverte tout de suite : sinon le navigateur la bloque
+  w.document.write('<p style="font-family:sans-serif;padding:20px">Préparation…</p>');
+  try {
+    const data = await planLireMois(list);
+    w.document.open();
+    w.document.write(`<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"><title>Planning véhicules</title><style>${PLAN_PRINT_CSS}</style></head><body><div class="bar"><button onclick="print()">Imprimer</button></div>${list.map(([y, m], i) => planPage(y, m, data[i].jours)).join('')}</body></html>`);
+    w.document.close();
+  } catch (e) { w.close(); toast(e.message || 'Impression impossible', true); }
+}
+async function planCsvGo() {
+  const list = planMois($('#pp-a').value, $('#pp-b').value); if (!list) { toast('Période incorrecte (36 mois maximum)', true); return; }
+  try {
+    const data = await planLireMois(list), q = v => '"' + String(v ?? '').replace(/"/g, '""') + '"', out = ['Date;Véhicule;Nom;Lieu / motif;Horaires;Nb personnes'];
+    list.forEach(([y, m], i) => Object.keys(data[i].jours).map(Number).sort((a, b) => a - b).forEach(d => ['vtpl', 'vtp'].forEach(t => { const o = data[i].jours[d][t]; if (planFull(o)) out.push([planIso(new Date(y, m, d)), t.toUpperCase(), o.nom, o.lieu, o.h, o.nb].map(q).join(';')); })));
+    const url = URL.createObjectURL(new Blob(['﻿' + out.join('\r\n')], { type: 'text/csv;charset=utf-8' }));
+    const el = document.createElement('a'); el.href = url; el.download = `planning-vehicules_${$('#pp-a').value}_${$('#pp-b').value}.csv`; document.body.appendChild(el); el.click(); el.remove(); setTimeout(() => URL.revokeObjectURL(url), 4000);
+    toast((out.length - 1) + ' ligne' + (out.length > 2 ? 's' : '') + ' exportée' + (out.length > 2 ? 's' : ''));
+  } catch (e) { toast(e.message || 'Export impossible', true); }
+}
+
 async function admLinkSheet() {
   const link = location.origin + location.pathname + '#activer=' + b64url(JSON.stringify({ o: S.cfg.o, r: S.cfg.r, t: S.cfg.t, b: S.cfg.b || 'main' }));
   sheet(`<h3>Activer un téléphone</h3>
@@ -2597,14 +2729,29 @@ const ACT = {
   },
   admLink: admLinkSheet,
   admPlan: () => planSheet(),
+  async majApp() {
+    toast('Mise à jour…');
+    try { const rs = await navigator.serviceWorker.getRegistrations(); await Promise.all(rs.map(r => r.unregister())); const ks = await caches.keys(); await Promise.all(ks.filter(k => k !== 'mv-biblio').map(k => caches.delete(k))); } catch (e) {}
+    location.reload();
+  },
   planNav: el => { let y = PLAN.y, m = PLAN.m + +el.dataset.o; if (m < 0) { m = 11; y--; } if (m > 11) { m = 0; y++; } planSheet(y, m); },
+  planGo: planGo,
   planDay: el => planDaySheet(+el.dataset.d),
   planBack: () => planSheet(PLAN.y, PLAN.m),
   planRange: planRangeSheet,
   planRangeSave: planRangeSave,
   planDaySave: planDaySave,
   planDayClear: planDayClear,
-  planPrint: planPrint,
+  planUpcoming: planUpcoming,
+  planOpen: el => planSheet(+el.dataset.k.slice(0, 4), +el.dataset.k.slice(5) - 1),
+  planYear: () => planYearSheet(PLAN.y),
+  planYearNav: el => planYearSheet((PLAN.yy || PLAN.y) + +el.dataset.o),
+  planGoM: el => planSheet(+el.dataset.y, +el.dataset.m),
+  planCopyPrev: planCopyPrev,
+  planPrintMenu: planPrintSheet,
+  planPreset: el => planPreset(el.dataset.o),
+  planPrintGo: planPrintGo,
+  planCsvGo: planCsvGo,
   async copyLink() { try { await navigator.clipboard.writeText(admLinkSheet.link); toast('Lien copié'); } catch (e) { prompt('Copie ce lien :', admLinkSheet.link); } },
   shareLink() { navigator.share({ title: 'Montée en véhicule', text: 'Active l’appli de montée en véhicule du CS Cruzy / Quarante :', url: admLinkSheet.link }).catch(() => {}); },
   admExport: admExportSheet,

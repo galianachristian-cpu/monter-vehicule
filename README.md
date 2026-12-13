@@ -42,6 +42,13 @@ assets/personnage-….jpg                       image des étiquettes
 
 Si le lien d'activation circule hors du centre : révoquer le jeton sur GitHub, en créer un nouveau, réactiver les téléphones.
 
+## Planning véhicules (espace responsable)
+
+Réglages › Espace responsable › Planning véhicules. VTPL / VTP, un fichier par mois dans le dépôt de données (`planning/AAAA-MM.json`). Les jours, week-ends et fériés sont calculés : ça fonctionne pour n'importe quelle année.
+Vue du mois (avec sélecteur mois / année), « À venir », vue annuelle, réservation sur plusieurs jours avec répétition et alerte de conflit, copie du même mois de l'an dernier, impression d'une période (saison novembre → octobre) et export CSV.
+
+**Numéro de version** : en bas de Réglages. À garder identique à `CACHE` dans `sw.js` (variable `APP_BUILD` dans `index.html`). Le bouton « Mettre à jour l'application » vide la copie gardée sur le téléphone et recharge.
+
 ## Sécurité (limites à connaître)
 
 - **Code responsable** : 6 caractères minimum, enregistré sous forme d'empreinte salée (PBKDF2). Les anciens codes restent valables et sont migrés à la première connexion. Après 5 erreurs, l'espace responsable se verrouille de plus en plus longtemps (jusqu'à 30 min). Cette protection est **locale au téléphone** : elle bloque l'accès à l'écran, pas à GitHub.
