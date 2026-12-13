@@ -2178,12 +2178,12 @@ function planPrint() {
   w.document.write(`<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"><title>Planning véhicules — ${PLAN_MOIS[m]} ${y}</title><style>
   @page{size:A4;margin:0}*{box-sizing:border-box}html,body{margin:0}body{font-family:Arial,Helvetica,sans-serif;color:#000;-webkit-print-color-adjust:exact;print-color-adjust:exact}
   .bar{padding:10px;text-align:center;background:#f3f3f3}.bar button{font-size:16px;padding:8px 16px;border:0;border-radius:8px;background:#c8102e;color:#fff;font-weight:700}@media print{.bar{display:none}}
-  .pg{width:210mm;padding:6.9mm 7mm 0;height:297mm;overflow:hidden}
+  .pg{width:210mm;margin:0 auto;padding:6.9mm 7mm 0;height:297mm;overflow:hidden}
   h1{margin:0;height:9.2mm;padding:0 3.9mm;background:#c8102e;color:#fff;font-size:16pt;display:flex;justify-content:space-between;align-items:center;border:.3mm solid #c8102e}h1 span{font-size:8.5pt;font-weight:400}
   .r{border:2px solid #000;background:#fff6dc;margin:1.5mm 0 1.8mm;padding:1.1mm 3mm;font-size:9.6pt;line-height:1.15;height:15.2mm}.r h2{margin:0 0 .6mm;font-size:10pt}.r b{display:inline-block;width:12.2mm}.r .a{color:#1f4e8c}.r .c{color:#2e7d4f}
   table{width:196mm;border-collapse:collapse;table-layout:fixed;border:2px solid #000}tbody tr:last-child th,tbody tr:last-child td{border-bottom:2px solid #000}tbody th:first-child,thead tr:last-child th:first-child{border-left:2px solid #000}tbody td:last-child,thead tr:last-child th:last-child{border-right:2px solid #000}
   th,td{border:1px solid #8c8c8c;padding:0 1.6mm;overflow:hidden;font-size:8pt;vertical-align:middle;white-space:nowrap}
-  tbody th{text-align:left;font-size:8.6pt}tbody td i{display:block;font-size:5.6pt;color:#666;margin-top:3.4mm}
+  tbody th{text-align:left;font-size:8.6pt}tbody td{text-align:center}tbody td i{display:block;font-size:5.6pt;color:#666;margin-top:3.4mm;text-align:left}
   tr.g th,tr.g td{background:#e3e3e3}td.s,th.s{border-left:2px solid #000!important}td:nth-child(4),thead tr:last-child th:nth-child(4){border-right:2px solid #000}
   thead th{text-align:center;font-weight:700;background:#d9d9d9;font-size:7.4pt}
   thead tr:first-child th{height:5.4mm;font-size:10.6pt;color:#fff;border:1px solid #fff}thead tr:first-child th:first-child{background:#fff;border:0}
