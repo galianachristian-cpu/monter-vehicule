@@ -560,7 +560,7 @@ async function sha256(t) { const b = await crypto.subtle.digest('SHA-256', new T
 
 /* ---------- code responsable : empreinte salée (PBKDF2) + temporisation ---------- */
 // à garder identique au numéro de cache de sw.js (monter-vehicule-vNN)
-const APP_BUILD = 'v23 · 13 décembre 2026';
+const APP_BUILD = 'v24 · 13 décembre 2026';
 const PIN_MIN = 6;
 const hex = b => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join('');
 async function pbkdf2(pin, saltHex) {
@@ -1230,7 +1230,7 @@ function viewHome() {
   <div class="sec-t"><b>Engins</b><span class="ln"></span>${IDX.open.length ? `<span>${IDX.open.length} défaut${IDX.open.length > 1 ? 's' : ''}</span>` : ''}</div>
   <div class="vgrid">${states.map(([v, s], i) => vCard(v, s, i)).join('')}</div>
   ${manoeuvreCard()}
-  <div style="height:30px"></div>`;
+  <p class="small muted" style="text-align:center;margin:20px 0 30px">Version ${APP_BUILD}</p>`;
 }
 function vCard(v, s, i) {
   const cls = s.indispo ? 'st-bad' : (s.monte ? 'st-ok' : '');
