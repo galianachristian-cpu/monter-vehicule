@@ -6,6 +6,8 @@
 <title>Montée en véhicule</title>
 <meta name="description" content="Contrôle des engins à la prise de garde — CS Cruzy / Quarante">
 <meta name="theme-color" content="#0b0d11">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="object-src 'none'; base-uri 'self'; form-action 'self'">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Montée véhicule">
@@ -555,6 +557,30 @@ const unb64url = s => utf8b64(s.replace(/-/g, '+').replace(/_/g, '/'));
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const loadScript = src => new Promise((ok, ko) => { if (document.querySelector(`script[src="${src}"]`)) return ok(); const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = ko; document.head.appendChild(s); });
 async function sha256(t) { const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(t)); return [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join(''); }
+
+/* ---------- code responsable : empreinte salée (PBKDF2) + temporisation ---------- */
+const PIN_MIN = 6;
+const hex = b => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join('');
+async function pbkdf2(pin, saltHex) {
+  const salt = Uint8Array.from(saltHex.match(/../g), h => parseInt(h, 16));
+  const k = await crypto.subtle.importKey('raw', new TextEncoder().encode(pin), 'PBKDF2', false, ['deriveBits']);
+  return hex(await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: 200000 }, k, 256));
+}
+async function pinHash(pin) {
+  const salt = hex(crypto.getRandomValues(new Uint8Array(16)));
+  return 'v2$' + salt + '$' + await pbkdf2(pin, salt);
+}
+// renvoie { ok, legacy } : les anciens codes (SHA-256 simple) restent acceptés puis sont migrés
+async function pinCheck(pin, stored) {
+  if (/^v2\$[0-9a-f]{32}\$[0-9a-f]{64}$/.test(stored)) { const [, salt, h] = stored.split('$'); return { ok: await pbkdf2(pin, salt) === h, legacy: false }; }
+  return { ok: await sha256('mv:' + pin) === stored, legacy: true };
+}
+const PINLOCK = {
+  st() { return LS.get('mv.pinfail', { n: 0, until: 0 }); },
+  wait() { const w = this.st().until - Date.now(); return w > 0 ? Math.ceil(w / 1000) : 0; },
+  fail() { const s = this.st(); s.n++; if (s.n >= 5) s.until = Date.now() + Math.min(30 * 60, 30 * 2 ** (s.n - 5)) * 1000; LS.set('mv.pinfail', s); },
+  reset() { LS.del('mv.pinfail'); }
+};
 
 /* ---------- icônes ---------- */
 const IC = {
@@ -1896,6 +1922,17 @@ function viewReglages() {
   ${S.admin ? adminPanel() : `<button class="li" data-act="adminAsk"><div class="lic">${ico('lock')}</div><div class="grow"><div class="lt">Espace responsable</div><div class="ls">Engins, activation des téléphones, export</div></div>${ico('chev', 'chev')}</button>`}
   <p class="small muted" style="text-align:center;margin-top:26px">Montée en véhicule 1.0 · ${esc(S.conf.centre || '')}<br>FAT : SDIS 34 — GCO service opération</p>`;
 }
+// ancienneté du jeton (renouvellement conseillé avant 1 an) ; pour un jeton déjà en place, le comptage part de la première ouverture de cette version
+const TOKEN_WARN_DAYS = 300;
+function tokenAgeDays() {
+  if (!S.cfg || S.cfg.demo || !S.cfg.t) return null;
+  if (!S.cfg.d) { S.cfg.d = Date.now(); LS.set('mv.cfg', S.cfg); }
+  return Math.floor((Date.now() - S.cfg.d) / 864e5);
+}
+function tokenAgeWarn() {
+  const a = tokenAgeDays();
+  if (a !== null && a >= TOKEN_WARN_DAYS) setTimeout(() => toast('Le jeton GitHub a ' + a + ' jours : pense à le renouveler (' + Math.max(0, 365 - a) + ' j avant expiration)', true), 700);
+}
 function adminPanel() {
   return `<div class="list">
     <button class="li" data-act="admVeh"><div class="lic">${ico('truck')}</div><div class="grow"><div class="lt">Engins du centre</div><div class="ls">${vehs(true).length} engins · nom, plaque, type, niveaux</div></div>${ico('chev', 'chev')}</button>
@@ -1906,7 +1943,7 @@ function adminPanel() {
     ${S.cfg.demo ? '' : `<button class="li" data-act="admLink"><div class="lic">${ico('link')}</div><div class="grow"><div class="lt">Activer un téléphone</div><div class="ls">QR code et lien à partager aux pompiers</div></div>${ico('chev', 'chev')}</button>`}
     <button class="li" data-act="admLabels"><div class="lic">${ico('qr')}</div><div class="grow"><div class="lt">Étiquettes QR des pochettes</div><div class="ls">Imprimer, personnage, anciens QR codes</div></div>${ico('chev', 'chev')}</button>
     <button class="li" data-act="admExport"><div class="lic">${ico('dl')}</div><div class="grow"><div class="lt">Exporter (tableur)</div><div class="ls">Fichier CSV des montées, à ouvrir dans Excel / Sheets</div></div>${ico('chev', 'chev')}</button>
-    <button class="li" data-act="admConn"><div class="lic">${ico('key')}</div><div class="grow"><div class="lt">Connexion GitHub</div><div class="ls">${S.cfg.demo ? 'Quitter la démo et relier au vrai dépôt' : 'Changer de dépôt ou de jeton'}</div></div>${ico('chev', 'chev')}</button>
+    <button class="li" data-act="admConn"><div class="lic">${ico('key')}</div><div class="grow"><div class="lt">Connexion GitHub</div><div class="ls">${S.cfg.demo ? 'Quitter la démo et relier au vrai dépôt' : 'Changer de dépôt ou de jeton' + (tokenAgeDays() >= TOKEN_WARN_DAYS ? ' · ⚠️ jeton de ' + tokenAgeDays() + ' jours, à renouveler' : '')}</div></div>${ico('chev', 'chev')}</button>
   </div>`;
 }
 async function saveConf(newConf) {
@@ -1950,7 +1987,7 @@ function admCentreSheet() {
     <label class="fld"><span>Garde de service en ce moment</span><select class="inp" id="ce-gs">${Array.from({ length: +(c.cycle && c.cycle.nb) || 4 }, (_, i) => `<option value="${i + 1}" ${(gardeDeService() || {}).n === i + 1 ? 'selected' : ''}>Garde ${i + 1}</option>`).join('')}</select></label>
     ${Array.from({ length: +(c.cycle && c.cycle.nb) || 4 }, (_, i) => { const g = (c.gardes || [])[i] || {}; return `<div class="small" style="font-weight:700;margin:10px 2px 6px">Garde ${i + 1}</div><div class="row" style="align-items:stretch"><input class="inp ce-chef" data-i="${i}" placeholder="Chef de garde" value="${esc(g.chef || '')}"><input class="inp ce-adj" data-i="${i}" placeholder="Adjoint" value="${esc(g.adjoint || '')}"></div>`; }).join('')}
   </div>
-  <label class="fld"><span>Nouveau code responsable (laisser vide pour garder l’actuel)</span><input class="inp" id="ce-pin" inputmode="numeric" type="password" placeholder="4 chiffres ou plus"></label>
+  <label class="fld"><span>Nouveau code responsable (laisser vide pour garder l’actuel)</span><input class="inp" id="ce-pin" inputmode="numeric" type="password" placeholder="6 caractères ou plus"></label>
   <button class="btn red block" data-act="admCentreSave">${ico('check')} Enregistrer</button>
   <button class="btn ghost block" style="margin-top:6px" data-act="close">Fermer</button>`);
 }
@@ -2249,7 +2286,7 @@ const ACT = {
   async activate() {
     const o = $('#ac-o').value.trim(), r = $('#ac-r').value.trim(), t = $('#ac-t').value.trim();
     if (!o || !r || !t) { toast('Renseigne les 3 champs', true); return; }
-    const old = S.cfg; S.cfg = { o, r, t };
+    const old = S.cfg; S.cfg = { o, r, t, d: Date.now() };
     try { S.cfg.b = await GH.test(); }
     catch (e) { S.cfg = old; toast(e.message, true); return; }
     LS.set('mv.cfg', S.cfg); S.tree = []; S.files = {}; LS.set('mv.tree', []); LS.set('mv.files', {}); S.confSha = null; reindex();
@@ -2297,17 +2334,24 @@ const ACT = {
 
   // responsable
   adminAsk() {
-    sheet(`<h3>Espace responsable</h3><p class="muted small" style="margin-top:0">${S.conf.pin ? 'Entre le code responsable.' : 'Aucun code n’est encore défini : choisis-en un (4 chiffres ou plus).'}</p>
+    sheet(`<h3>Espace responsable</h3><p class="muted small" style="margin-top:0">${S.conf.pin ? 'Entre le code responsable.' : 'Aucun code n’est encore défini : choisis-en un (' + PIN_MIN + ' chiffres ou plus).'}</p>
       <input class="inp" id="pin" type="password" inputmode="numeric" placeholder="Code" style="font-size:24px;text-align:center;letter-spacing:.3em">
       <button class="btn red block" style="margin-top:12px" data-act="adminOk">${ico('lock')} ${S.conf.pin ? 'Déverrouiller' : 'Définir le code'}</button>`);
     setTimeout(() => $('#pin') && $('#pin').focus(), 200);
   },
   async adminOk() {
-    const pin = $('#pin').value.trim(); if (pin.length < 4) { toast('4 chiffres minimum', true); return; }
-    const h = await sha256('mv:' + pin);
-    if (!S.conf.pin) { const c = Object.assign({}, S.conf, { pin: h }); if (!await saveConf(c)) return; }
-    else if (h !== S.conf.pin) { toast('Code incorrect', true); return; }
-    S.admin = true; closeSheet(); render();
+    const pin = $('#pin').value.trim();
+    const w = PINLOCK.wait(); if (w) { toast('Trop d’essais : réessaie dans ' + (w > 90 ? Math.ceil(w / 60) + ' min' : w + ' s'), true); return; }
+    if (!S.conf.pin) {
+      if (pin.length < PIN_MIN) { toast(PIN_MIN + ' caractères minimum', true); return; }
+      const c = Object.assign({}, S.conf, { pin: await pinHash(pin) }); if (!await saveConf(c)) return;
+    } else {
+      const r = await pinCheck(pin, S.conf.pin);
+      if (!r.ok) { PINLOCK.fail(); const w2 = PINLOCK.wait(); toast(w2 ? 'Code incorrect — verrouillé quelques minutes' : 'Code incorrect', true); return; }
+      PINLOCK.reset();
+      if (r.legacy) { try { await saveConf(Object.assign({}, S.conf, { pin: await pinHash(pin) })); } catch (e) {} }   // migration vers l’empreinte salée
+    }
+    S.admin = true; closeSheet(); render(); tokenAgeWarn();
   },
   admVeh: admVehSheet,
   admVehEdit: el => admVehEdit(el.dataset.id),
@@ -2400,7 +2444,7 @@ const ACT = {
     const keep = S.conf; S.conf = c; const st = gardeStart(); S.conf = keep;
     c.cycle = { ref: `${st.getFullYear()}-${p2(st.getMonth() + 1)}-${p2(st.getDate())}T${p2(st.getHours())}:00`, garde: +$('#ce-gs').value, nb: c.gardes.length || 4 };
     const pin = $('#ce-pin').value.trim();
-    if (pin) { if (pin.length < 4) { toast('4 chiffres minimum', true); return; } c.pin = await sha256('mv:' + pin); }
+    if (pin) { if (pin.length < PIN_MIN) { toast(PIN_MIN + ' caractères minimum', true); return; } c.pin = await pinHash(pin); }
     if (await saveConf(c)) { closeSheet(); render(); }
   },
   admLink: admLinkSheet,
@@ -2480,7 +2524,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden && S.
   if (!m) { if (me) history.replaceState(null, '', location.pathname + location.search); return; }
   try {
     const c = JSON.parse(unb64url(m[1]));
-    if (c.o && c.r && c.t) { S.cfg = { o: c.o, r: c.r, t: c.t, b: c.b || 'main' }; LS.set('mv.cfg', S.cfg); S.tree = []; S.files = {}; LS.set('mv.tree', []); LS.set('mv.files', {}); reindex(); setTimeout(() => toast('Téléphone relié au centre ✔'), 300); }
+    if (c.o && c.r && c.t) { S.cfg = { o: c.o, r: c.r, t: c.t, b: c.b || 'main', d: Date.now() }; LS.set('mv.cfg', S.cfg); S.tree = []; S.files = {}; LS.set('mv.tree', []); LS.set('mv.files', {}); reindex(); setTimeout(() => toast('Téléphone relié au centre ✔'), 300); }
   } catch (e) { setTimeout(() => toast('Lien d’activation invalide', true), 300); }
   history.replaceState(null, '', location.pathname + location.search);
 })();
