@@ -560,7 +560,7 @@ async function sha256(t) { const b = await crypto.subtle.digest('SHA-256', new T
 
 /* ---------- code responsable : empreinte salée (PBKDF2) + temporisation ---------- */
 // à garder identique au numéro de cache de sw.js (monter-vehicule-vNN)
-const APP_BUILD = 'v25 · 14 décembre 2026';
+const APP_BUILD = 'v26 · 14 décembre 2026';
 const PIN_MIN = 6;
 const hex = b => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join('');
 async function pbkdf2(pin, saltHex) {
@@ -969,7 +969,30 @@ async function sync(quiet) {
 }
 function treeAddSilent(p) { if (!S.tree.some(x => x.p === p)) S.tree.push({ p, s: 'local' }); }
 
+/* ---------- alerte par e-mail : engin indisponible (EmailJS, clés publiques, mêmes que le Carnet JSP) ---------- */
+const MAILJS = { url: 'https://api.emailjs.com/api/v1.0/email/send', service: 'service_1srhrfc', template: 'template_bkl93qe', key: 'bTc14Vd-hNQkzxP_G' };
+async function mailEnvoyer(to, sujet, message) {
+  const r = await fetch(MAILJS.url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ service_id: MAILJS.service, template_id: MAILJS.template, user_id: MAILJS.key, template_params: { email_destinataire: to, sujet, message, name: 'Montée en véhicule — ' + (S.conf.centre || 'CS Cruzy / Quarante'), email: to } }) });
+  if (!r.ok) throw new Error('E-mail refusé (' + r.status + ')');
+}
+const mailOk = a => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(a || '');
+// appelé quand un défaut « indisponible » vient d'arriver sur GitHub : un seul e-mail par défaut, même si le téléphone était hors ligne
+function mailIndispo(o) {
+  const to = (S.conf.alerteMail || '').trim(); if (!mailOk(to) || (S.cfg && S.cfg.demo)) return;
+  const d = new Date(o.date), l = [`L’engin ${o.vehicule.nom} a été déclaré INDISPONIBLE.`, '', `Défaut : ${o.titre}`];
+  if (o.detail) l.push(`Détail : ${o.detail}`);
+  l.push(`Signalé par : ${(o.auteur && o.auteur.nom) || '?'}`, `Le ${fDay(d)} à ${fTime(d)}`, '', 'Application : ' + location.origin + location.pathname);
+  const q = LS.get('mv.mailq', []); if (!q.some(x => x.id === o.id)) q.push({ id: o.id, to, sujet: `🔴 ${o.vehicule.nom} indisponible : ${o.titre}`, message: l.join('\n') });
+  LS.set('mv.mailq', q.slice(-20)); mailRetry();
+}
+async function mailRetry() {
+  if (mailRetry.run || !navigator.onLine) return; mailRetry.run = true;
+  try { const q = LS.get('mv.mailq', []); while (q.length) { await mailEnvoyer(q[0].to, q[0].sujet, q[0].message); q.shift(); LS.set('mv.mailq', q); } }
+  catch (e) { console.warn('alerte e-mail', e); } finally { mailRetry.run = false; }
+}
+
 async function flush() {
+  mailRetry();
   if (!S.cfg || S.flushing || !S.outbox.length) return;
   S.flushing = true; paintSync();
   const st = Store();
@@ -977,7 +1000,7 @@ async function flush() {
     while (S.outbox.length) {
       const it = S.outbox[0];
       for (const ph of it.photos || []) if (!ph.done) { await st.putImage(ph.path, ph.data, 'Photo ' + ph.path.split('/').pop()); ph.done = true; ph.data = null; LS.set('mv.outbox', S.outbox); }
-      for (const a of it.anos || []) if (!a.done) { const s = await st.putJSON(a.path, a.obj, `Défaut ${a.obj.vehicule.nom} : ${a.obj.titre}`); a.done = true; cachePut(a.path, s, a.obj); treeAdd(a.path, s); LS.set('mv.outbox', S.outbox); }
+      for (const a of it.anos || []) if (!a.done) { const s = await st.putJSON(a.path, a.obj, `Défaut ${a.obj.vehicule.nom} : ${a.obj.titre}`); a.done = true; cachePut(a.path, s, a.obj); treeAdd(a.path, s); if (a.obj.gravite === 'indispo') mailIndispo(a.obj); LS.set('mv.outbox', S.outbox); }
       for (const x of it.extra || []) if (!x.done) { const s = await st.putJSON(x.path, x.obj, x.msg || 'Montée en véhicule'); x.done = true; treeAdd(x.path, s); LS.set('mv.outbox', S.outbox); }
       for (const r of it.resolve || []) if (!r.done) { await resolveNow(r.name, r.res); r.done = true; LS.set('mv.outbox', S.outbox); }
       if (it.path && !it.ok) { const s = await st.putJSON(it.path, it.ctrl, `Montée ${it.ctrl.vehicule.nom} — ${it.ctrl.auteur.nom}`); it.ok = true; cachePut(it.path, s, it.ctrl); treeAdd(it.path, s); }
@@ -2013,6 +2036,8 @@ function admCentreSheet() {
     ${Array.from({ length: +(c.cycle && c.cycle.nb) || 4 }, (_, i) => { const g = (c.gardes || [])[i] || {}; return `<div class="small" style="font-weight:700;margin:10px 2px 6px">Garde ${i + 1}</div><div class="row" style="align-items:stretch"><input class="inp ce-chef" data-i="${i}" placeholder="Chef de garde" value="${esc(g.chef || '')}"><input class="inp ce-adj" data-i="${i}" placeholder="Adjoint" value="${esc(g.adjoint || '')}"></div>`; }).join('')}
   </div>
   <label class="fld"><span>Nouveau code responsable (laisser vide pour garder l’actuel)</span><input class="inp" id="ce-pin" inputmode="numeric" type="password" placeholder="6 caractères ou plus"></label>
+  <label class="fld"><span>E-mail d’alerte « engin indisponible » (laisser vide : pas d’alerte)</span><input class="inp" id="ce-mail" type="email" autocapitalize="off" placeholder="adresse@exemple.fr" value="${esc(S.conf.alerteMail || '')}"></label>
+  <button class="btn ghost block" style="margin-bottom:10px" data-act="mailTest">${ico('send')} Envoyer un e-mail de test</button>
   <button class="btn red block" data-act="admCentreSave">${ico('check')} Enregistrer</button>
   <button class="btn ghost block" style="margin-top:6px" data-act="close">Fermer</button>`);
 }
@@ -2748,12 +2773,23 @@ const ACT = {
     // la garde choisie est de service depuis la dernière relève (calculée avec les nouveaux réglages)
     const keep = S.conf; S.conf = c; const st = gardeStart(); S.conf = keep;
     c.cycle = { ref: `${st.getFullYear()}-${p2(st.getMonth() + 1)}-${p2(st.getDate())}T${p2(st.getHours())}:00`, garde: +$('#ce-gs').value, nb: c.gardes.length || 4 };
+    const mail = $('#ce-mail').value.trim();
+    if (mail && !mailOk(mail)) { toast('Adresse e-mail incorrecte', true); return; }
+    c.alerteMail = mail;
     const pin = $('#ce-pin').value.trim();
     if (pin) { if (pin.length < PIN_MIN) { toast(PIN_MIN + ' caractères minimum', true); return; } c.pin = await pinHash(pin); }
     if (await saveConf(c)) { closeSheet(); render(); }
   },
   admLink: admLinkSheet,
   admPlan: () => planSheet(),
+  async mailTest(el) {
+    const to = $('#ce-mail').value.trim(); if (!mailOk(to)) { toast('Indique une adresse e-mail correcte', true); return; }
+    if (S.cfg && S.cfg.demo) { toast('Mode démo : aucun e-mail n’est envoyé', true); return; }
+    el.disabled = true;
+    try { await mailEnvoyer(to, 'Test — alerte Montée en véhicule', 'Ceci est un e-mail de test.\nVous recevrez un message comme celui-ci quand un engin est déclaré indisponible.'); toast('E-mail de test envoyé à ' + to); }
+    catch (e) { toast((e.message || 'Envoi impossible') + ' — vérifie la connexion', true); }
+    el.disabled = false;
+  },
   async majApp() {
     toast('Mise à jour…');
     try { const rs = await navigator.serviceWorker.getRegistrations(); await Promise.all(rs.map(r => r.unregister())); const ks = await caches.keys(); await Promise.all(ks.filter(k => k !== 'mv-biblio').map(k => caches.delete(k))); } catch (e) {}

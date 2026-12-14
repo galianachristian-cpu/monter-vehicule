@@ -49,6 +49,10 @@ Vue du mois (avec sélecteur mois / année), « À venir », vue annuelle, rése
 
 **Numéro de version** : en bas de Réglages. À garder identique à `CACHE` dans `sw.js` (variable `APP_BUILD` dans `index.html`). Le bouton « Mettre à jour l'application » vide la copie gardée sur le téléphone et recharge.
 
+## Alerte e-mail « engin indisponible »
+
+Réglages › Espace responsable › Centre et garde : renseigner l'adresse, puis « Envoyer un e-mail de test ». Un e-mail part dès qu'un défaut de gravité « indisponible » arrive dans le dépôt de données (un seul par défaut ; un téléphone hors ligne l'envoie au retour du réseau). Envoi par EmailJS, avec le même compte et le même modèle que le Carnet JSP (clés publiques). Rien n'est envoyé en mode démo.
+
 ## Sécurité (limites à connaître)
 
 - **Code responsable** : 6 caractères minimum, enregistré sous forme d'empreinte salée (PBKDF2). Les anciens codes restent valables et sont migrés à la première connexion. Après 5 erreurs, l'espace responsable se verrouille de plus en plus longtemps (jusqu'à 30 min). Cette protection est **locale au téléphone** : elle bloque l'accès à l'écran, pas à GitHub.
