@@ -560,7 +560,7 @@ async function sha256(t) { const b = await crypto.subtle.digest('SHA-256', new T
 
 /* ---------- code responsable : empreinte salée (PBKDF2) + temporisation ---------- */
 // à garder identique au numéro de cache de sw.js (monter-vehicule-vNN)
-const APP_BUILD = 'v24 · 13 décembre 2026';
+const APP_BUILD = 'v25 · 14 décembre 2026';
 const PIN_MIN = 6;
 const hex = b => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join('');
 async function pbkdf2(pin, saltHex) {
@@ -1227,6 +1227,7 @@ function viewHome() {
   ${S.outbox.length ? `<div class="card" style="margin-top:12px;border-color:rgba(255,174,31,.4)"><div class="row">${ico('wifi')}<div class="grow"><b>${S.outbox.length} contrôle${S.outbox.length > 1 ? 's' : ''} en attente d’envoi</b><div class="small muted">Gardé${S.outbox.length > 1 ? 's' : ''} sur le téléphone, envoi automatique dès que le réseau revient.</div></div><button class="btn sm" data-act="flush">Envoyer</button></div></div>` : ''}
   ${W ? `<button class="card" data-act="start" data-id="${esc(W.vid)}" style="margin-top:12px;width:100%;text-align:left;border-color:rgba(229,35,44,.5)"><div class="row"><span style="color:var(--red2)">${ico('truck')}</span><div class="grow"><b>Montée en cours : ${esc(veh(W.vid).nom)}</b><div class="small muted">Touche pour reprendre là où tu t’es arrêté</div></div>${ico('chev')}</div></button>` : ''}
   <button class="qrbtn" data-act="qrScan"><span class="qi">${ico('qr')}</span><span class="grow"><b>Scanner le QR code de l’engin</b><span class="small muted">Sur la pochette jaune du tableau</span></span>${ico('chev', 'chev')}</button>
+  ${S.admin ? homePlanCard() : ''}
   <div class="sec-t"><b>Engins</b><span class="ln"></span>${IDX.open.length ? `<span>${IDX.open.length} défaut${IDX.open.length > 1 ? 's' : ''}</span>` : ''}</div>
   <div class="vgrid">${states.map(([v, s], i) => vCard(v, s, i)).join('')}</div>
   ${manoeuvreCard()}
@@ -1268,6 +1269,26 @@ const MANOEUVRES = [
 ];
 const moisCle = d => d.getFullYear() + '-' + p2(d.getMonth() + 1);
 function moisNom(k) { const t = new Date(+k.slice(0, 4), +k.slice(5) - 1, 1).toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' }); return t.charAt(0).toUpperCase() + t.slice(1); }
+// accueil du responsable : réservations VTPL / VTP d'aujourd'hui et de demain (planning véhicules)
+function homePlanCard() {
+  const c = S.homePlan;
+  if (!c || Date.now() - c.t > 120000) setTimeout(homePlanFill, 0);
+  if (!c) return '<div id="homePlan"></div>';
+  const ligne = (lbl, e) => {
+    const parts = ['vtpl', 'vtp'].filter(t => planFull(e[t])).map(t => `<span class="pill ${t === 'vtpl' ? 'ok' : ''}">${t.toUpperCase()}</span> ${esc([e[t].nom, e[t].lieu].filter(Boolean).join(' · '))}${e[t].h ? ' <span class="muted">(' + esc(e[t].h) + ')</span>' : ''}`);
+    return `<div class="small" style="margin-top:6px"><b>${lbl}</b> : ${parts.length ? parts.join(' &nbsp; ') : '<span class="muted">libres</span>'}</div>`;
+  };
+  return `<div id="homePlan"><button class="card" data-act="admPlan" style="margin-top:12px;width:100%;text-align:left"><div class="row">${ico('truck')}<div class="grow"><b>Véhicules réservés</b>${ligne('Aujourd’hui', c.auj)}${ligne('Demain', c.dem)}</div>${ico('chev', 'chev')}</div></button></div>`;
+}
+async function homePlanFill() {
+  if (homePlanFill.run) return; homePlanFill.run = true;
+  try {
+    const a = new Date(), d = new Date(a.getFullYear(), a.getMonth(), a.getDate() + 1), ks = [...new Set([planKey(a.getFullYear(), a.getMonth()), planKey(d.getFullYear(), d.getMonth())])];
+    const data = {}; for (const k of ks) data[k] = (await planLire(k)).jours || {};
+    S.homePlan = { t: Date.now(), auj: data[planKey(a.getFullYear(), a.getMonth())][a.getDate()] || {}, dem: data[planKey(d.getFullYear(), d.getMonth())][d.getDate()] || {} };
+    const el = $('#homePlan'); if (el && S.view === 'home') el.outerHTML = homePlanCard();
+  } catch (e) {} finally { homePlanFill.run = false; }
+}
 function manoeuvreCard() {
   const now = moisCle(new Date()), i = MANOEUVRES.findIndex(m => m[0] >= now);
   if (i < 0) return '';
@@ -2091,7 +2112,7 @@ async function planModifier(k, fn) {
   fn(j.jours);
   Object.keys(j.jours).forEach(d => { if (planVide(j.jours[d])) delete j.jours[d]; });
   const s = await st.putJSON(p, j, 'Planning véhicules ' + k, m ? m.s : null);
-  treeAdd(p, s); cachePut(p, s, j);
+  treeAdd(p, s); cachePut(p, s, j); S.homePlan = null;
   return j;
 }
 // liste de mois [[an, mois0]…] entre deux « AAAA-MM » (36 mois maximum)
@@ -2580,7 +2601,11 @@ const ACT = {
   wQuit() { if (confirm('Quitter la montée ? Elle reste gardée en brouillon quelques heures.')) { saveDraft(); go('home'); } },
   wPrev() { W.step = Math.max(0, W.step - 1); saveDraft(); window.scrollTo(0, 0); S.anim = 'back'; render(); },
   wNext() { const v = veh(W.vid), st = wSteps(); if (!wValidate(st[W.step], v)) return; W.step++; saveDraft(); window.scrollTo(0, 0); S.anim = 'fwd'; render(); },
-  wSend() { wSend(); },
+  wSend() {
+    const v = veh(W.vid), miss = (v.niveaux || []).filter(k => !W.niv[k] && !W.plein[k]);
+    if (miss.length && !confirm('Niveau' + (miss.length > 1 ? 'x' : '') + ' non renseigné' + (miss.length > 1 ? 's' : '') + ' : ' + miss.map(k => (NIVEAUX[k] || { l: k }).l).join(', ') + '.\nValider la montée quand même ?')) return;
+    wSend();
+  },
   anc: el => { W.anc[el.dataset.n] = el.dataset.s; saveDraft(); render(); },
   scan: el => openScan(el.dataset.f),
   scanClose: closeScan,

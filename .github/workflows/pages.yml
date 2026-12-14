@@ -1,5 +1,7 @@
 # Publie l'application sur GitHub Pages à chaque mise à jour de main
 # Adresse : https://galianachristian-cpu.github.io/monter-vehicule/
+# Deux étapes séparées (préparation puis publication) et une nouvelle tentative automatique :
+# GitHub perd parfois le paquet juste après l'envoi (« No artifacts named github-pages »).
 name: Publier sur GitHub Pages
 
 on:
@@ -14,19 +16,31 @@ permissions:
 
 concurrency:
   group: pages
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
-  deploy:
+  build:
     runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
           path: .
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url || steps.retry.outputs.page_url }}
+    steps:
       - id: deployment
+        uses: actions/deploy-pages@v4
+        continue-on-error: true
+      - name: Attendre avant une nouvelle tentative
+        if: steps.deployment.outcome == 'failure'
+        run: sleep 60
+      - id: retry
+        if: steps.deployment.outcome == 'failure'
         uses: actions/deploy-pages@v4
