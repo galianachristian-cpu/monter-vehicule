@@ -14,6 +14,7 @@ Chaque pompier se connecte avec son nom, choisit l'engin, scanne le compteur et 
 - **QR codes des pochettes** : chaque engin a son lien direct (`…/#engin=vsav-215`). Les étiquettes à imprimer (6 × 9 cm, avec le personnage du centre) sont générées par l'appli. Les anciens QR codes (formulaires Google) restent reconnus par le scanner de l'appli une fois associés à leur engin.
 - **VSAV** : suivi du protocole hygiène n°2 (désinfection complète hebdomadaire).
 - **Bibliothèque** : le mur de QR codes du centre (Doctrine SDIS 34, FOD / NOD, GDO, GTO) dans un onglet, avec recherche, favoris et documents utiles sur la fiche de chaque engin. Un PDF joint par le responsable (`bibliotheque/<id>.pdf`) est gardé hors ligne pour les favoris.
+- **Tournée des calendriers** : secteurs par commune, équipe de chaque secteur (modifiable par le responsable), sorties en plusieurs fois avec la somme, maisons où repasser. Partagé entre les téléphones, utilisable sans réseau. Tout reste dans le dépôt privé.
 - **Responsable** (code) : engins, heure de relève, QR code d'activation des téléphones, étiquettes, export CSV.
 
 ## Stockage
@@ -27,6 +28,7 @@ anomalies/ouvertes/<engin>_<date>_<n>_<gravité>.json
 anomalies/resolues/…
 photos/AAAA/MM/….jpg
 hygiene/<engin>_<date>.json                   protocole hygiène n°2 (VSAV)
+calendriers/AAAA.json                         tournée des calendriers (année du calendrier)
 assets/personnage-….jpg                       image des étiquettes
 ```
 
@@ -59,4 +61,4 @@ Réglages › Espace responsable › Centre et garde : renseigner l'adresse, pui
 - **Jeton** : il est partagé par tous les téléphones et donne accès au dépôt de données. L'appli prévient le responsable quand il a plus de 300 jours (le comptage d'un jeton déjà en place démarre à la première ouverture de cette version). Renouveler le jeton : voir « Mise en service ».
 - Une vraie séparation des droits (téléphone = « ajouter une montée » seulement) demanderait un petit serveur intermédiaire qui garde le jeton.
 
-Fichiers : `index.html` (l'appli), `fat.js` (fiches armement type), `bibliotheque.js` (bibliothèque numérique), `sw.js` (hors ligne), `manifest.webmanifest` + icônes (installation sur l'écran d'accueil).
+Fichiers : `index.html` (l'appli), `fat.js` (fiches armement type), `bibliotheque.js` (bibliothèque numérique), `calendriers.js` (tournée des calendriers), `sw.js` (hors ligne), `manifest.webmanifest` + icônes (installation sur l'écran d'accueil).

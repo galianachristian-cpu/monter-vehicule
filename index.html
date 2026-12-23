@@ -560,7 +560,7 @@ async function sha256(t) { const b = await crypto.subtle.digest('SHA-256', new T
 
 /* ---------- code responsable : empreinte salée (PBKDF2) + temporisation ---------- */
 // à garder identique au numéro de cache de sw.js (monter-vehicule-vNN)
-const APP_BUILD = 'v26 · 14 décembre 2026';
+const APP_BUILD = 'v27 · 23 décembre 2026';
 const PIN_MIN = 6;
 const hex = b => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join('');
 async function pbkdf2(pin, saltHex) {
@@ -1054,6 +1054,7 @@ function render() {
     case 'reglages': html = shell(viewReglages()); break;
     case 'eval': html = viewEval(); break;
     case 'biblio': html = shell(typeof viewBiblio === 'function' ? viewBiblio() : skel(6)); break;
+    case 'calend': html = shell(typeof viewCalend === 'function' ? viewCalend() : skel(6)); break;
     default: S.view = 'home'; html = shell(viewHome());
   }
   app.innerHTML = html;
@@ -1253,6 +1254,7 @@ function viewHome() {
   ${S.admin ? homePlanCard() : ''}
   <div class="sec-t"><b>Engins</b><span class="ln"></span>${IDX.open.length ? `<span>${IDX.open.length} défaut${IDX.open.length > 1 ? 's' : ''}</span>` : ''}</div>
   <div class="vgrid">${states.map(([v, s], i) => vCard(v, s, i)).join('')}</div>
+  ${typeof calHomeCard === 'function' ? calHomeCard() : ''}
   ${manoeuvreCard()}
   <p class="small muted" style="text-align:center;margin:20px 0 30px">Version ${APP_BUILD}</p>`;
 }
@@ -2904,5 +2906,6 @@ if ('serviceWorker' in navigator) window.addEventListener('load', () => navigato
 </script>
 <script src="eval-conducteur.js"></script>
 <script src="bibliotheque.js"></script>
+<script src="calendriers.js"></script>
 </body>
 </html>
