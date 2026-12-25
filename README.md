@@ -14,7 +14,7 @@ Chaque pompier se connecte avec son nom, choisit l'engin, scanne le compteur et 
 - **QR codes des pochettes** : chaque engin a son lien direct (`…/#engin=vsav-215`). Les étiquettes à imprimer (6 × 9 cm, avec le personnage du centre) sont générées par l'appli. Les anciens QR codes (formulaires Google) restent reconnus par le scanner de l'appli une fois associés à leur engin.
 - **VSAV** : suivi du protocole hygiène n°2 (désinfection complète hebdomadaire).
 - **Bibliothèque** : le mur de QR codes du centre (Doctrine SDIS 34, FOD / NOD, GDO, GTO) dans un onglet, avec recherche, favoris et documents utiles sur la fiche de chaque engin. Un PDF joint par le responsable (`bibliotheque/<id>.pdf`) est gardé hors ligne pour les favoris.
-- **Tournée des calendriers** : secteurs par commune, équipe de chaque secteur (modifiable par le responsable), sorties en plusieurs fois avec la somme, maisons où repasser. Partagé entre les téléphones, utilisable sans réseau. Tout reste dans le dépôt privé.
+- **Tournée des calendriers** : secteurs par commune, rues et équipe de chaque secteur (modifiables par le responsable), sorties en plusieurs fois avec la somme, maisons où repasser. Partagé entre les téléphones, utilisable sans réseau. Tout reste dans le dépôt privé.
 - **Responsable** (code) : engins, heure de relève, QR code d'activation des téléphones, étiquettes, export CSV.
 
 ## Stockage

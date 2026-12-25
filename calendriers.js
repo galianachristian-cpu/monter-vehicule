@@ -1,7 +1,7 @@
 /* Tournée des calendriers : secteurs par commune, équipe de chaque secteur, sorties avec la somme, maisons où repasser.
    Chargé après le script principal (S, ACT, ico, sheet, Store…).
    Un fichier par tournée dans le dépôt de données privé : calendriers/<année du calendrier>.json
-     { annee, secteurs: { id: { commune, nom, eq: [noms], eqd, st, par, date, sor: { id: { d, e, par } }, abs: { id: { t, par, date } } } } }
+     { annee, secteurs: { id: { commune, nom, rues: [noms], rud, eq: [noms], eqd, st, par, date, sor: { id: { d, e, par } }, abs: { id: { t, par, date } } } } }
      (sor : une ligne par sortie, d = jour, e = euros ; abs : maisons où repasser)
    Chaque geste est une petite opération gardée sur le téléphone, puis rejouée sur la dernière version du fichier :
    deux équipes peuvent donc travailler en même temps, même sans réseau. Rien de tout ça ne va dans l'appli publique. */
@@ -27,11 +27,12 @@ const calId = (...t) => t.map(calSlug).join('_');
 function calApply(j, op) {
   if (!j.secteurs) j.secteurs = {};
   const r = j.secteurs[op.rid];
-  if (op.k === 'add') { if (!r) j.secteurs[op.rid] = { commune: op.commune, nom: op.nom, st: 'todo', eq: op.eq || [], eqd: op.date, par: '', date: '', sor: {}, abs: {} }; return j; }
+  if (op.k === 'add') { if (!r) j.secteurs[op.rid] = { commune: op.commune, nom: op.nom, rues: op.rues || [], rud: op.date, st: 'todo', eq: op.eq || [], eqd: op.date, par: '', date: '', sor: {}, abs: {} }; return j; }
   if (!r) return j;
   if (op.k === 'del') delete j.secteurs[op.rid];
   if (op.k === 'st' && (!r.date || r.date <= op.date)) Object.assign(r, { st: op.st, par: op.par, date: op.date });
   if (op.k === 'eq' && (!r.eqd || r.eqd <= op.date)) Object.assign(r, { eq: op.eq, eqd: op.date });
+  if (op.k === 'rues' && (!r.rud || r.rud <= op.date)) Object.assign(r, { rues: op.rues, rud: op.date });
   if (op.k === 'sor') { (r.sor = r.sor || {})[op.sid] = { d: op.d, e: op.e, par: op.par }; if (r.st === 'todo') Object.assign(r, { st: 'cours', par: op.par, date: op.date }); }
   if (op.k === 'sorDel' && r.sor) delete r.sor[op.sid];
   if (op.k === 'abs') (r.abs = r.abs || {})[op.aid] = { t: op.t, par: op.par, date: op.date };
@@ -45,8 +46,32 @@ function calData() {
   return j;
 }
 function calSects() {
-  return Object.entries(calData().secteurs || {}).map(([id, r]) => Object.assign({ id, eq: [] }, r, { sorL: Object.entries(r.sor || {}).map(([a, x]) => Object.assign({ id: a }, x)).sort((a, b) => a.d.localeCompare(b.d)), absL: Object.entries(r.abs || {}).map(([a, x]) => Object.assign({ id: a }, x)).sort((a, b) => a.t.localeCompare(b.t, 'fr', { numeric: true })) }))
+  return Object.entries(calData().secteurs || {}).map(([id, r]) => Object.assign({ id, eq: [], rues: [] }, r, { sorL: Object.entries(r.sor || {}).map(([a, x]) => Object.assign({ id: a }, x)).sort((a, b) => a.d.localeCompare(b.d)), absL: Object.entries(r.abs || {}).map(([a, x]) => Object.assign({ id: a }, x)).sort((a, b) => a.t.localeCompare(b.t, 'fr', { numeric: true })) }))
     .sort((a, b) => a.commune.localeCompare(b.commune, 'fr') || a.nom.localeCompare(b.nom, 'fr', { numeric: true }));
+}
+// « GALIANA. C » ou « TORRENTELLE. J.F » (affiche du centre) -> le nom complet de la liste des pompiers, s'il n'y a qu'une personne possible
+function calNom(t) {
+  t = t.trim().replace(/\s+/g, ' ');
+  const m = t.match(/^(.+?)[. ]+((?:[A-Za-zÀ-ÿ][. -]*){1,3})$/); if (!m || /[a-zà-ÿ]{2}|[A-ZÀ-Þ]{2}/.test(m[2])) return t;
+  const nom = calSlug(m[1]), ini = m[2].replace(/[^A-Za-zÀ-ÿ]/g, '').toLowerCase();
+  const l = pompiers().map(p => p.nom).filter(n => {
+    const c = calSlug(n); if (!c.startsWith(nom + '-')) return false;
+    const pre = c.slice(nom.length + 1).split('-').map(x => x[0]).join('');
+    return pre.startsWith(ini);
+  });
+  return l.length === 1 ? l[0] : m[1].toLowerCase().replace(/(^|[ -])[a-zà-ÿ]/g, x => x.toUpperCase()) + ' ' + ini.toUpperCase().split('').join('.') + '.';
+}
+// texte collé : « # Commune » puis « Secteur : équipe | rues », tout après le nom du secteur est facultatif
+function calLire(txt, commune) {
+  const out = [], liste = (t, sep) => [...new Set((t || '').split(sep).map(x => x.trim()).filter(Boolean))];
+  for (const brut of txt.split('\n')) {
+    const x = brut.trim().replace(/\s+/g, ' '); if (!x) continue;
+    if (x[0] === '#') { commune = x.slice(1).trim(); continue; }
+    const [g, ...ru] = x.split('|'), [nom, ...e] = g.split(':');
+    if (!calSlug(nom) || !calSlug(commune)) continue;
+    out.push({ k: 'add', rid: calId(commune, nom), commune, nom: nom.trim().slice(0, 80), eq: liste(e.join(' '), /[,;/]/).map(calNom), rues: liste(ru.join(','), /[,;]/) });
+  }
+  return out;
 }
 const calSomme = r => r.sorL.reduce((t, x) => t + Math.round((x.e || 0) * 100), 0) / 100;
 const calEur = n => n.toLocaleString('fr-FR', { minimumFractionDigits: n % 1 ? 2 : 0, maximumFractionDigits: 2 }) + ' €';
@@ -119,7 +144,7 @@ function calBody() {
   return `<div class="card"><div class="row"><div class="grow"><b class="cal-nb">${s.fait} / ${s.n}</b> <span class="muted">secteurs faits</span></div>${S.admin ? `<b class="cal-nb">${calEur(s.e)}</b>` : ''}</div>${calBar(s)}
     ${s.abs ? `<div class="small cal-abs" style="margin-top:10px">${calPl(s.abs, 'maison')} où repasser</div>` : ''}
     ${pend ? `<div class="small muted" style="margin-top:10px">${calPl(pend, 'changement')} en attente d’envoi, gardé${pend > 1 ? 's' : ''} sur le téléphone</div>` : ''}</div>
-  ${communes.length > 1 ? `<div class="seg" style="margin-top:12px">${['', ...communes].map(c => `<button data-act="calCom" data-c="${esc(c)}" class="${(S.calCom || '') === c ? 'on def' : ''}">${esc(c || 'Tout')}</button>`).join('')}</div>` : ''}
+  ${communes.length > 1 ? `<div class="chips" style="margin-top:12px">${['', ...communes].map(c => `<button data-act="calCom" data-c="${esc(c)}" class="chip ${(S.calCom || '') === c ? 'on' : ''}">${esc(c || 'Tout')}</button>`).join('')}</div>` : ''}
   <div class="chips" style="margin-top:12px">${filtres.map(([k, t]) => `<button class="chip ${f === k ? 'on' : ''}" data-act="calF" data-k="${k}">${t} ${nb(k)}</button>`).join('')}</div>
   ${l.length ? [...new Set(l.map(r => r.commune))].map(c => `<div class="day-h">${esc(c)}</div><div class="list">${l.filter(r => r.commune === c).map(calRow).join('')}</div>`).join('') : '<div class="empty">Aucun secteur ici</div>'}
   ${S.admin ? '<button class="btn block" style="margin:18px 0 30px" data-act="calAdd">Ajouter des secteurs</button>' : ''}`;
@@ -142,6 +167,7 @@ function calSectSheet(id) {
   const old = $('#cal-sect'), garde = old && old.dataset.id === id ? [...old.querySelectorAll('input')].map(i => [i.id, i.value]) : [], y = old && $('.sheet') ? $('.sheet').scrollTop : 0;
   sheet(`<div id="cal-sect" data-id="${esc(id)}"><div class="small muted">${esc(r.commune)}</div><h3 style="margin:0 0 12px">${esc(r.nom)}</h3>
     <div class="seg">${Object.entries(CAL_ST).map(([k, x]) => `<button data-act="calSt" data-id="${esc(id)}" data-k="${k}" class="${r.st === k ? 'on def' : ''}">${x.l}</button>`).join('')}</div>
+    ${r.rues.length || S.admin ? `<details class="cal-rues"${S.calRuesO ? ' open' : ''}><summary>${r.rues.length ? calPl(r.rues.length, 'rue') : 'Pas encore de rues'}</summary><div>${r.rues.map(esc).join('<br>')}</div>${S.admin ? `<button class="btn sm" style="margin-top:10px" data-act="calRues" data-id="${esc(id)}">Changer les rues</button>` : ''}</details>` : ''}
     <div class="sec-t"><b>Équipe</b><span class="ln"></span></div>
     <div class="row"><div class="grow">${r.eq.length ? r.eq.map(esc).join('<br>') : '<span class="muted">Pas encore d’équipe</span>'}</div>${S.admin ? `<button class="btn sm" data-act="calEq" data-id="${esc(id)}">Changer</button>` : ''}</div>
     <div class="sec-t"><b>Sorties</b><span class="ln"></span>${r.sorL.length ? `<b>${calEur(calSomme(r))}</b>` : ''}</div>
@@ -156,6 +182,13 @@ function calSectSheet(id) {
     <button class="btn ghost block" style="margin-top:8px" data-act="close">Fermer</button></div>`);
   garde.forEach(([i, v]) => { const e = document.getElementById(i); if (e) e.value = v; });
   $('.sheet').scrollTop = y;
+}
+function calRuesSheet(id) {
+  const r = calSects().find(x => x.id === id); if (!r) return;
+  sheet(`<div class="small muted">${esc(r.commune)} · ${esc(r.nom)}</div><h3 style="margin:0 0 12px">Rues du secteur</h3>
+    <label class="fld"><span>Une rue par ligne</span><textarea class="inp" id="cal-rl" style="min-height:240px">${esc(r.rues.join('\n'))}</textarea></label>
+    <button class="btn red block" data-act="calRuesOk" data-id="${esc(id)}">Enregistrer les rues</button>
+    <button class="btn ghost block" style="margin-top:8px" data-act="calSect" data-id="${esc(id)}">Annuler</button>`);
 }
 let CE = null;                                 // équipe en cours de modification { id, eq }
 function calEqSheet() {
@@ -172,7 +205,7 @@ function calAddSheet() {
   sheet(`<h3 style="margin:0 0 12px">Ajouter des secteurs</h3>
     <label class="fld"><span>Commune</span><input class="inp" id="cal-com" maxlength="40" autocomplete="off" value="${esc(cur)}"></label>
     <div class="seg" style="margin:-4px 0 14px">${com.map(c => `<button data-act="calComSet" data-c="${esc(c)}">${esc(c)}</button>`).join('')}</div>
-    <label class="fld"><span>Un secteur par ligne, avec l’équipe après « : » si tu la connais</span><textarea class="inp" id="cal-txt" style="min-height:170px" placeholder="Secteur 1 : Nom Prénom, Nom Prénom&#10;Secteur 2"></textarea></label>
+    <label class="fld"><span>Un secteur par ligne. Équipe après « : », rues après « | »</span><textarea class="inp" id="cal-txt" style="min-height:170px" placeholder="Secteur 1 : Nom Prénom, Nom Prénom | Rue de la Mairie, Grand-Rue&#10;Secteur 2"></textarea></label>
     <button class="btn red block" data-act="calAddOk">Ajouter</button>
     <button class="btn ghost block" style="margin-top:8px" data-act="close">Annuler</button>`);
 }
@@ -201,15 +234,16 @@ Object.assign(ACT, {
   calEq(el) { const r = calSects().find(x => x.id === el.dataset.id); if (!S.admin || !r) return; CE = { id: r.id, eq: r.eq.slice() }; calEqSheet(); },
   calEqT(el) { const n = el.dataset.n, on = !CE.eq.includes(n); CE.eq = on ? [...CE.eq, n] : CE.eq.filter(x => x !== n); el.classList.toggle('on', on); },
   calEqN() { const n = $('#cal-nom').value.trim().replace(/\s+/g, ' '); if (n.length < 2) { toast('Indique un nom', true); return; } if (!CE.eq.includes(n)) CE.eq.push(n); calEqSheet(); },
+  calRues(el) { if (S.admin) calRuesSheet(el.dataset.id); },
+  calRuesOk(el) { const id = el.dataset.id, rues = [...new Set($('#cal-rl').value.split('\n').map(x => x.trim()).filter(Boolean))]; if (calDo({ k: 'rues', rid: id, rues })) { calSectSheet(id); toast('Rues enregistrées'); } },
   calEqOk() { const { id, eq } = CE; if (calDo({ k: 'eq', rid: id, eq })) { calSectSheet(id); toast('Équipe enregistrée'); } },
   calDel(el) { if (S.admin && confirm('Supprimer ce secteur, ses sorties et ses sommes pour tout le centre ?')) { closeSheet(); calDo({ k: 'del', rid: el.dataset.id }); } },
   calAdd: calAddSheet,
   calComSet(el) { $('#cal-com').value = el.dataset.c; },
   calAddOk() {
     const commune = $('#cal-com').value.trim().replace(/\s+/g, ' '), deja = calData().secteurs, vus = new Set();
-    const l = $('#cal-txt').value.split('\n').map(x => x.trim().replace(/\s+/g, ' ')).filter(x => calSlug(x.split(/ ?: ?/)[0]))
-      .map(x => { const [nom, ...e] = x.split(/ ?: ?/), eq = [...new Set(e.join(' ').split(/[,;]/).map(n => n.trim()).filter(Boolean))]; return { k: 'add', rid: calId(commune, nom), commune, nom: nom.slice(0, 80), eq }; }).filter(o => !deja[o.rid] && !vus.has(o.rid) && vus.add(o.rid));
     if (!calSlug(commune)) { toast('Indique la commune', true); return; }
+    const l = calLire($('#cal-txt').value, commune).filter(o => !deja[o.rid] && !vus.has(o.rid) && vus.add(o.rid));
     if (!l.length) { toast('Aucun nouveau secteur à ajouter', true); return; }
     if (calDo(...l)) { closeSheet(); toast(l.length > 1 ? `${l.length} secteurs ajoutés` : 'Secteur ajouté'); }
   }
@@ -224,6 +258,8 @@ flush = function () {
 };
 setInterval(() => { if (S.view === 'calend' && !document.hidden && navigator.onLine) { if (calOps().length) calFlush(); else calPull(); } }, 60000);
 
+document.addEventListener('toggle', e => { if (e.target.matches && e.target.matches('.cal-rues')) S.calRuesO = e.target.open; }, true);
+
 /* ---------- styles ---------- */
 (function () {
   const st = document.createElement('style');
@@ -231,6 +267,9 @@ setInterval(() => { if (S.view === 'calend' && !document.hidden && navigator.onL
 .cal-bar{height:8px;border-radius:99px;background:var(--line);overflow:hidden;margin-top:10px}
 .cal-bar i{display:block;height:100%;border-radius:99px;background:var(--grn);transition:width .4s}
 .cal-nb{font:800 26px/1 var(--cond)}
+.cal-rues{margin-top:14px;padding:12px 14px;border-radius:14px;background:var(--panel);border:1px solid var(--line)}
+.cal-rues summary{font-weight:700;cursor:pointer}
+.cal-rues div{margin-top:8px;font-size:15px;line-height:1.6}
 .cal-noms{display:flex;flex-wrap:wrap;gap:8px}
 .cal-abs{color:var(--warnT)!important;font-weight:600}
 .cal-big{width:44px;height:44px;margin:0 auto}`;
