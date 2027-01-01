@@ -11,6 +11,8 @@ Chaque pompier se connecte avec son nom, choisit l'engin, scanne le compteur et 
 - **Armement** : inventaire facultatif selon les FAT SDIS 34 2026 (VSAV, FPT, VSRTU, CCF, CCFU, CCGC, FMOGP).
 - **Défauts** : gravité mineur / majeur / indisponible, photos, suivi jusqu'à « réglé ».
 - **Hors ligne** : les montées restent sur le téléphone et partent dès que le réseau revient.
+  Les photos en attente sont dans IndexedDB (`mv-photos`) ; le stockage simple n'en garde que le repère.
+- **Montée rapide** : compteur et niveaux seulement ; les essais sont enregistrés « non vérifiés ».
 - **QR codes des pochettes** : chaque engin a son lien direct (`…/#engin=vsav-215`). Les étiquettes à imprimer (6 × 9 cm, avec le personnage du centre) sont générées par l'appli. Les anciens QR codes (formulaires Google) restent reconnus par le scanner de l'appli une fois associés à leur engin.
 - **VSAV** : suivi du protocole hygiène n°2 (désinfection complète hebdomadaire).
 - **Bibliothèque** : le mur de QR codes du centre (Doctrine SDIS 34, FOD / NOD, GDO, GTO) dans un onglet, avec recherche, favoris et documents utiles sur la fiche de chaque engin. Un PDF joint par le responsable (`bibliotheque/<id>.pdf`) est gardé hors ligne pour les favoris.
@@ -28,6 +30,7 @@ anomalies/ouvertes/<engin>_<date>_<n>_<gravité>.json
 anomalies/resolues/…
 photos/AAAA/MM/….jpg
 hygiene/<engin>_<date>.json                   protocole hygiène n°2 (VSAV)
+pleins/<engin>_<date>_<niveau>.json           plein fait hors montée (éteint l'alerte « niveau bas »)
 calendriers/AAAA.json                         tournée des calendriers (année du calendrier)
 assets/personnage-….jpg                       image des étiquettes
 ```
