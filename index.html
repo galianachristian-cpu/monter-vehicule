@@ -550,7 +550,8 @@ const fDate = d => p2(d.getDate()) + '/' + p2(d.getMonth() + 1);
 const fDay = d => d.toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' });
 const sameDay = (a, b) => a.toDateString() === b.toDateString();
 const LS = {
-  get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } },
+  // une valeur abîmée ou d'une autre forme que celle attendue (d) est ignorée : l'appli doit toujours s'ouvrir
+  get(k, d) { try { const v = JSON.parse(localStorage.getItem(k)); return v !== null && typeof v === typeof d && Array.isArray(v) === Array.isArray(d) ? v : d; } catch (e) { return d; } },
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch (e) { return false; } },
   del(k) { try { localStorage.removeItem(k); } catch (e) {} }
 };
@@ -598,7 +599,7 @@ async function sha256(t) { const b = await crypto.subtle.digest('SHA-256', new T
 
 /* ---------- code responsable : empreinte salée (PBKDF2) + temporisation ---------- */
 // à garder identique au numéro de cache de sw.js (monter-vehicule-vNN)
-const APP_BUILD = 'v28 · 1er janvier 2027';
+const APP_BUILD = 'v29 · 2 janvier 2027';
 const PIN_MIN = 6;
 const hex = b => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join('');
 async function pbkdf2(pin, saltHex) {
@@ -815,7 +816,7 @@ const DEFAULT_CONF = {
 const S = {
   cfg: LS.get('mv.cfg', null),           // { o, r, t, b } ou { demo:true }
   user: LS.get('mv.user', null),         // { nom, equipe }
-  conf: LS.get('mv.conf', DEFAULT_CONF),
+  conf: Object.assign({}, DEFAULT_CONF, LS.get('mv.conf', {})),
   tree: LS.get('mv.tree', []),           // [{ p, s }]
   files: LS.get('mv.files', {}),         // chemin -> { s, j }
   outbox: LS.get('mv.outbox', []),
@@ -904,18 +905,21 @@ function vState(v) {
    ===================================================================== */
 const encPath = p => p.split('/').map(encodeURIComponent).join('/');
 const errAcces = m => Object.assign(new Error(m), { acces: true });
+// une demande sans réponse est abandonnée : sinon elle bloquerait tous les envois suivants
+const demander = (u, o = {}) => { const c = new AbortController(); setTimeout(() => c.abort(new Error('Le réseau ne répond pas')), o.body ? 120e3 : 60e3); return fetch(u, { ...o, signal: c.signal }); };
+const errRefus = m => Object.assign(new Error(m), { refus: true });
 const limite = r => r.status === 429 || r.headers.get('x-ratelimit-remaining') === '0';
 const GH = {
   base() { return `https://api.github.com/repos/${S.cfg.o}/${S.cfg.r}`; },
   async api(path, opt = {}) {
     const headers = { Authorization: 'Bearer ' + S.cfg.t, Accept: opt.accept || 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' };
     if (opt.body) headers['Content-Type'] = 'application/json';
-    return fetch(this.base() + path, { method: opt.method || 'GET', headers, body: opt.body, cache: 'no-store' });
+    return demander(this.base() + path, { method: opt.method || 'GET', headers, body: opt.body, cache: 'no-store' });
   },
   async list() {
     const r = await this.api(`/git/trees/${encodeURIComponent(S.cfg.b || 'main')}?recursive=1`);
     if (r.status === 409) return [];
-    if (r.status === 404) { const d = await fetch(this.base(), { headers: { Authorization: 'Bearer ' + S.cfg.t, Accept: 'application/vnd.github+json' }, cache: 'no-store' }); if (d.ok) return []; if (d.status === 404 || d.status === 401) throw errAcces('Accès aux données refusé'); throw new Error('Lecture impossible (' + d.status + ')'); }
+    if (r.status === 404) { const d = await demander(this.base(), { headers: { Authorization: 'Bearer ' + S.cfg.t, Accept: 'application/vnd.github+json' }, cache: 'no-store' }); if (d.ok) return []; if (d.status === 404 || d.status === 401) throw errAcces('Accès aux données refusé'); throw new Error('Lecture impossible (' + d.status + ')'); }
     if (r.status === 401 || (r.status === 403 && !limite(r))) throw errAcces('Accès aux données refusé (' + r.status + ')');
     if (!r.ok) throw new Error('Lecture impossible (' + r.status + ')');
     const j = await r.json();
@@ -929,7 +933,7 @@ const GH = {
     let txt;
     if (j.content) txt = utf8b64(j.content);
     else { const rr = await this.api(`/git/blobs/${j.sha}`); txt = utf8b64((await rr.json()).content); }
-    return { j: JSON.parse(txt), s: j.sha };
+    try { return { j: JSON.parse(txt), s: j.sha }; } catch (e) { throw errRefus('Fichier illisible : ' + p); }
   },
   async put(p, b64, msg, sha) {
     for (let k = 0; k < 4; k++) {
@@ -938,7 +942,7 @@ const GH = {
       if (r.status === 422 && !sha) return 'deja';            // fichier déjà envoyé (nouvel essai)
       if (limite(r)) throw new Error('GitHub est saturé, nouvel essai plus tard');
       if (r.status === 401 || r.status === 403) throw errAcces('Accès refusé par GitHub (' + r.status + '). Le jeton est peut-être expiré.');
-      if (r.status !== 409 && r.status < 500) throw new Error('Envoi refusé (' + r.status + ')');
+      if (r.status !== 409 && r.status < 500) throw errRefus('Envoi refusé (' + r.status + ')');
       await sleep(600 * (k + 1) + Math.random() * 500);
     }
     throw new Error('GitHub ne répond pas, nouvel essai plus tard');
@@ -949,9 +953,12 @@ const GH = {
     for (let k = 0; k < 4; k++) {
       const r = await this.api(`/contents/${encPath(p)}`, { method: 'DELETE', body: JSON.stringify({ message: msg, sha, branch: S.cfg.b || 'main' }) });
       if (r.ok || r.status === 404) return;
-      if (r.status !== 409 && r.status < 500) throw new Error('Suppression refusée (' + r.status + ')');
+      if (limite(r)) throw new Error('GitHub est saturé, nouvel essai plus tard');
+      if (r.status === 401 || r.status === 403) throw errAcces('Accès refusé par GitHub (' + r.status + '). Le jeton est peut-être expiré.');
+      if (r.status !== 409 && r.status < 500) throw errRefus('Suppression refusée (' + r.status + ')');
       await sleep(600 * (k + 1));
     }
+    throw new Error('GitHub ne répond pas, nouvel essai plus tard');
   },
   async imageUrl(p) {
     const r = await this.api(`/contents/${encPath(p)}?ref=${encodeURIComponent(S.cfg.b || 'main')}`, { accept: 'application/vnd.github.raw+json' });
@@ -959,7 +966,7 @@ const GH = {
     return URL.createObjectURL(await r.blob());
   },
   async test() {
-    const r = await fetch(`https://api.github.com/repos/${S.cfg.o}/${S.cfg.r}`, { headers: { Authorization: 'Bearer ' + S.cfg.t, Accept: 'application/vnd.github+json' }, cache: 'no-store' });
+    const r = await demander(`https://api.github.com/repos/${S.cfg.o}/${S.cfg.r}`, { headers: { Authorization: 'Bearer ' + S.cfg.t, Accept: 'application/vnd.github+json' }, cache: 'no-store' });
     if (r.status === 404) throw new Error('Dépôt introuvable ou jeton sans accès à ce dépôt');
     if (r.status === 401) throw new Error('Jeton invalide ou expiré');
     if (!r.ok) throw new Error('Erreur GitHub ' + r.status);
@@ -981,8 +988,11 @@ const DEMO = {
 };
 const Store = () => (S.cfg && S.cfg.demo) ? DEMO : GH;
 
-function treeAdd(p, s) { S.tree = S.tree.filter(x => x.p !== p); S.tree.push({ p, s: s || 'local' }); LS.set('mv.tree', S.tree); reindex(); }
-function treeDel(p) { S.tree = S.tree.filter(x => x.p !== p); LS.set('mv.tree', S.tree); reindex(); }
+// ajouts et suppressions récents : une liste demandée juste avant ne doit pas les faire disparaître de l'écran
+const RECENT = new Map();
+function treeRecent(t0) { for (const [p, x] of RECENT) { if (x.t < t0 - 30e3) { RECENT.delete(p); continue; } if (x.s === null) S.tree = S.tree.filter(y => y.p !== p); else if (!S.tree.some(y => y.p === p)) S.tree.push({ p, s: x.s }); } }
+function treeAdd(p, s) { RECENT.set(p, { t: Date.now(), s: s || 'local' }); S.tree = S.tree.filter(x => x.p !== p); S.tree.push({ p, s: s || 'local' }); LS.set('mv.tree', S.tree); reindex(); }
+function treeDel(p) { RECENT.set(p, { t: Date.now(), s: null }); S.tree = S.tree.filter(x => x.p !== p); LS.set('mv.tree', S.tree); reindex(); }
 function cachePut(p, s, j) {
   S.files[p] = { s, j, t: Date.now() };
   const keys = Object.keys(S.files);
@@ -1005,9 +1015,12 @@ async function sync(quiet) {
   if (!S.cfg || S.syncing) return;
   S.syncing = true; paintSync();
   try {
-    S.tree = await Store().list();
+    const t0 = Date.now(); S.tree = await Store().list(); treeRecent(t0);
     // les envois encore en attente restent visibles
-    for (const it of S.outbox) { if (it.path) treeAddSilent(it.path); for (const a of it.anos || []) treeAddSilent(a.path); }
+    for (const it of S.outbox) {
+      if (it.path) treeAddSilent(it.path); for (const a of (it.anos || []).concat(it.extra || [])) treeAddSilent(a.path);
+      for (const r of it.resolve || []) if (!r.done) { const to = `anomalies/resolues/${r.name}.json`; S.tree = S.tree.filter(x => x.p !== `anomalies/ouvertes/${r.name}.json`); if (S.files[to]) treeAddSilent(to); }
+    }
     LS.set('mv.tree', S.tree); reindex();
     S.online = true; S.acces = false;
     const cf = S.tree.find(x => x.p === 'config.json');
@@ -1021,7 +1034,9 @@ async function sync(quiet) {
     if (!quiet) toast(navigator.onLine ? e.message : 'Hors ligne : données gardées sur le téléphone', true);
   }
   S.syncing = false;
-  render();
+  // quelqu'un est en train d'écrire : l'écran se mettra à jour à son prochain geste, pour ne pas fermer le clavier
+  const el = document.activeElement;
+  if (S.user && el && app.contains(el) && el.matches('input,textarea')) paintSync(); else render();
   flush();
 }
 function treeAddSilent(p) { if (!S.tree.some(x => x.p === p)) S.tree.push({ p, s: 'local' }); }
@@ -1029,7 +1044,7 @@ function treeAddSilent(p) { if (!S.tree.some(x => x.p === p)) S.tree.push({ p, s
 /* ---------- alerte par e-mail : engin indisponible (EmailJS, clés publiques, mêmes que le Carnet JSP) ---------- */
 const MAILJS = { url: 'https://api.emailjs.com/api/v1.0/email/send', service: 'service_1srhrfc', template: 'template_bkl93qe', key: 'bTc14Vd-hNQkzxP_G' };
 async function mailEnvoyer(to, sujet, message) {
-  const r = await fetch(MAILJS.url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ service_id: MAILJS.service, template_id: MAILJS.template, user_id: MAILJS.key, template_params: { email_destinataire: to, sujet, message, name: 'Montée en véhicule — ' + (S.conf.centre || 'CS Cruzy / Quarante'), email: to } }) });
+  const r = await demander(MAILJS.url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ service_id: MAILJS.service, template_id: MAILJS.template, user_id: MAILJS.key, template_params: { email_destinataire: to, sujet, message, name: 'Montée en véhicule — ' + (S.conf.centre || 'CS Cruzy / Quarante'), email: to } }) });
   if (!r.ok) throw new Error('E-mail refusé (' + r.status + ')');
 }
 const mailOk = a => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(a || '');
@@ -1044,30 +1059,38 @@ function mailIndispo(o) {
 }
 async function mailRetry() {
   if (mailRetry.run || !navigator.onLine) return; mailRetry.run = true;
-  try { const q = LS.get('mv.mailq', []); while (q.length) { await mailEnvoyer(q[0].to, q[0].sujet, q[0].message); q.shift(); LS.set('mv.mailq', q); } }
+  // la file est relue après chaque envoi : une autre alerte a pu s'y ajouter entre-temps
+  try { for (let m; (m = LS.get('mv.mailq', [])[0]);) { await mailEnvoyer(m.to, m.sujet, m.message); if (!LS.set('mv.mailq', LS.get('mv.mailq', []).filter(x => x.id !== m.id))) break; } }
   catch (e) { console.warn('alerte e-mail', e); } finally { mailRetry.run = false; }
 }
 
+// le même refus n'est annoncé qu'une fois (les envois sont retentés toutes les minutes)
+function dire(e) { if (S.refusDit === e.message) return; S.refusDit = e.message; toast(e.message, true); }
+setInterval(() => { if (S.cfg && S.outbox.length && navigator.onLine && !document.hidden) flush(); }, 60e3);
 async function flush() {
   mailRetry();
   if (!S.cfg || S.flushing || !S.outbox.length) return;
   S.flushing = true; paintSync();
-  const st = Store();
+  const st = Store(), passes = new Set(); let refus = null;
+  // un envoi refusé attend, avec ceux qui règlent un de ses défauts ; les autres partent
+  const lie = it => (it.resolve || []).some(r => [...passes].some(o => (o.anos || []).some(a => a.path.endsWith('/' + r.name + '.json'))));
   try {
-    while (S.outbox.length) {
-      const it = S.outbox[0];
-      for (const ph of it.photos || []) if (!ph.done) { const data = await PHOTO.data(ph.data); if (!data) photoPerdue(it, ph.path); else await st.putImage(ph.path, data, 'Photo ' + ph.path.split('/').pop()); ph.done = true; ph.data = null; saveOutbox(); }
-      for (const a of it.anos || []) if (!a.done) { const s = await st.putJSON(a.path, a.obj, `Défaut ${a.obj.vehicule.nom} : ${a.obj.titre}`); a.done = true; cachePut(a.path, s, a.obj); treeAdd(a.path, s); if (a.obj.gravite === 'indispo') mailIndispo(a.obj); saveOutbox(); }
-      for (const x of it.extra || []) if (!x.done) { const s = await st.putJSON(x.path, x.obj, x.msg || 'Montée en véhicule'); x.done = true; treeAdd(x.path, s); saveOutbox(); }
-      for (const r of it.resolve || []) if (!r.done) { await resolveNow(r.name, r.res); r.done = true; saveOutbox(); }
-      if (it.path && !it.ok) { const s = await st.putJSON(it.path, it.ctrl, `Montée ${it.ctrl.vehicule.nom} — ${it.ctrl.auteur.nom}`); it.ok = true; cachePut(it.path, s, it.ctrl); treeAdd(it.path, s); }
-      S.outbox.shift(); saveOutbox();
+    for (let it; (it = S.outbox.find(x => !passes.has(x)));) {
+      if (lie(it)) { passes.add(it); continue; }
+      try {
+        for (const ph of it.photos || []) if (!ph.done) { const data = await PHOTO.data(ph.data); if (!data) photoPerdue(it, ph.path); else await st.putImage(ph.path, data, 'Photo ' + ph.path.split('/').pop()); ph.done = true; ph.data = null; saveOutbox(); }
+        for (const a of it.anos || []) if (!a.done) { const s = await st.putJSON(a.path, a.obj, `Défaut ${a.obj.vehicule.nom} : ${a.obj.titre}`); a.done = true; cachePut(a.path, s, a.obj); treeAdd(a.path, s); if (a.obj.gravite === 'indispo') mailIndispo(a.obj); saveOutbox(); }
+        for (const x of it.extra || []) if (!x.done) { const s = await st.putJSON(x.path, x.obj, x.msg || 'Montée en véhicule'); x.done = true; treeAdd(x.path, s); saveOutbox(); }
+        for (const r of it.resolve || []) if (!r.done) { await resolveNow(r.name, r.res); r.done = true; saveOutbox(); }
+        if (it.path && !it.ok) { const s = await st.putJSON(it.path, it.ctrl, `Montée ${it.ctrl.vehicule.nom} — ${it.ctrl.auteur.nom}`); it.ok = true; cachePut(it.path, s, it.ctrl); treeAdd(it.path, s); }
+      } catch (e) { if (!e.refus) throw e; refus = e; passes.add(it); continue; }
+      S.outbox = S.outbox.filter(x => x !== it); saveOutbox();
     }
-    S.online = true; S.acces = false; PHOTO.gc().catch(() => {});
+    S.online = true; S.acces = false; PHOTO.gc().catch(() => {}); if (refus) dire(refus); else S.refusDit = null;
   } catch (e) {
     S.online = false; if (e.acces) S.acces = true;
     console.warn(e);
-    if (navigator.onLine && /refus|Accès/.test(e.message)) toast(e.message, true);
+    if (navigator.onLine && /refus|Accès/.test(e.message)) dire(e);
   }
   S.flushing = false; paintSync();
   if (S.view === 'home' || S.view === 'reglages') render();
@@ -1107,7 +1130,13 @@ function render() {
   const y = window.scrollY, same = render.last === S.view + '|' + S.arg;
   render.last = S.view + '|' + S.arg;
   if (!S.cfg) { app.innerHTML = viewActivation(); return; }
-  if (!S.user) { app.innerHTML = viewLogin(); return; }
+  if (!S.user) {
+    // les données du centre peuvent arriver pendant que le pompier tape son nom : rien n'est effacé
+    const n = $('#lg-nom'), e = $('#lg-eq button.on'), nom = n && n.value, actif = n && document.activeElement === n;
+    app.innerHTML = viewLogin();
+    if (n) { $('#lg-nom').value = nom; if ($('#lg-sugg')) $('#lg-sugg').innerHTML = suggHtml(nom); if (e) ACT.lgeq($(`#lg-eq button[data-e="${e.dataset.e}"]`)); if (actif) $('#lg-nom').focus(); }
+    return;
+  }
   let html;
   switch (S.view) {
     case 'wizard': html = viewWizard(); break;
@@ -1398,8 +1427,8 @@ function manoeuvresSheet() {
 
 /* ---------- bilan de la garde ---------- */
 function periodeGarde(off) {
-  const st = gardeStart(), weekly = hasJour(), a = new Date(st), b = new Date(st);
-  a.setDate(a.getDate() + off * (weekly ? 7 : 1)); b.setDate(a.getDate() + (weekly ? 7 : 1));
+  const st = gardeStart(), weekly = hasJour(), a = new Date(st);
+  a.setDate(a.getDate() + off * (weekly ? 7 : 1)); const b = new Date(a); b.setDate(b.getDate() + (weekly ? 7 : 1));
   return { a, b, weekly };
 }
 async function bilanSheet(off = 0) {
@@ -1691,10 +1720,16 @@ function wSteps() {
   return st;
 }
 const STEP_T = { anciens: 'Défauts connus', compteur: 'Compteur', niveaux: 'Niveaux', essais: 'Essais', armement: 'Armement', soucis: 'Soucis', envoi: 'Validation' };
+// la liste des étapes change si un défaut apparaît ou disparaît pendant la montée : on reste sur la même étape
+function wAligner() {
+  const st = wSteps(), cle = st.join();
+  if (W.cle && W.cle !== cle && st.includes(W.cur)) W.step = st.indexOf(W.cur);
+  W.step = Math.min(W.step, st.length - 1); W.cle = cle; return st;
+}
 function viewWizard() {
   if (!W) { S.view = 'home'; return shell(viewHome()); }
-  const v = veh(W.vid), st = wSteps(); W.step = Math.min(W.step, st.length - 1);
-  const cur = st[W.step];
+  const v = veh(W.vid), st = wAligner();
+  const cur = W.cur = st[W.step];
   const body = ({ anciens: wAnciens, compteur: wCompteur, niveaux: wNiveaux, essais: wEssais, armement: wArmement, soucis: wSoucis, envoi: wEnvoi })[cur](v);
   const last = W.step === st.length - 1;
   return `
@@ -2093,11 +2128,30 @@ function adminPanel() {
     <button class="li" data-act="admConn"><div class="lic">${ico('key')}</div><div class="grow"><div class="lt">Connexion GitHub</div><div class="ls">${S.cfg.demo ? 'Quitter la démo et relier au vrai dépôt' : 'Changer de dépôt ou de jeton' + (tokenAgeDays() >= TOKEN_WARN_DAYS ? ' · ⚠️ jeton de ' + tokenAgeDays() + ' jours, à renouveler' : '')}</div></div>${ico('chev', 'chev')}</button>
   </div>`;
 }
+// reporte sur la version en ligne (loin) ce que ce téléphone vient de changer (mien par rapport à base) : ce qu'un autre appareil a modifié est gardé
+const pareil = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const estObjet = x => !!x && typeof x === 'object' && !Array.isArray(x);
+function fusionConf(base, mien, loin) {
+  const out = Object.assign({}, loin);
+  for (const k of new Set([...Object.keys(base), ...Object.keys(mien)])) {
+    const b = base[k], m = mien[k], l = loin[k];
+    if (pareil(b, m)) continue;
+    if (m === undefined) delete out[k];
+    else if ((k === 'biblio' || k === 'qrAnciens') && estObjet(m) && estObjet(l)) out[k] = fusionConf(b || {}, m, l);
+    else if ((k === 'pompiers' || k === 'vehicules') && Array.isArray(l)) {
+      const cle = k === 'vehicules' ? x => x.id : x => norm(x.nom || x), B = new Map((b || []).map(x => [cle(x), x])), M = new Map(m.map(x => [cle(x), x]));
+      out[k] = l.filter(x => M.has(cle(x)) || !B.has(cle(x))).map(x => M.has(cle(x)) && !pareil(M.get(cle(x)), B.get(cle(x))) ? M.get(cle(x)) : x);
+      const la = new Set(l.map(cle)); m.forEach(x => { if (!la.has(cle(x)) && !pareil(x, B.get(cle(x)))) out[k].push(x); });
+    } else out[k] = m;
+  }
+  return out;
+}
+const errAilleurs = () => new Error('Modifié au même moment sur un autre appareil : réessaie');
 async function saveConf(newConf) {
   const st = Store();
   try {
-    let sha = null; const m = await st.getMeta('config.json'); if (m) sha = m.s;
-    const s = await st.putJSON('config.json', newConf, 'Réglages du centre', sha);
+    let sha = null; const m = await st.getMeta('config.json'); if (m) { sha = m.s; newConf = fusionConf(S.conf, newConf, Object.assign({}, DEFAULT_CONF, m.j)); }
+    const s = await st.putJSON('config.json', newConf, 'Réglages du centre', sha); if (s === 'deja') throw errAilleurs();
     S.conf = newConf; S.confSha = s; LS.set('mv.conf', newConf); treeAdd('config.json', s); cachePut('config.json', s, newConf);
     toast('Enregistré pour tout le centre'); render(); return true;
   } catch (e) { toast(e.message || 'Enregistrement impossible', true); return false; }
@@ -2235,7 +2289,7 @@ async function planModifier(k, fn) {
   if (!j.jours) j.jours = {};
   fn(j.jours);
   Object.keys(j.jours).forEach(d => { if (planVide(j.jours[d])) delete j.jours[d]; });
-  const s = await st.putJSON(p, j, 'Planning véhicules ' + k, m ? m.s : null);
+  const s = await st.putJSON(p, j, 'Planning véhicules ' + k, m ? m.s : null); if (s === 'deja') throw errAilleurs();
   treeAdd(p, s); cachePut(p, s, j); S.homePlan = null;
   return j;
 }
@@ -2665,7 +2719,7 @@ const ACT = {
   nav: el => { closeSheet(); go(el.dataset.v); },
   manoeuvres: () => manoeuvresSheet(),
   sync: () => sync(),
-  flush: () => flush(),
+  flush: () => { S.refusDit = null; flush(); },
   veh: el => { closeSheet(); go('veh', el.dataset.id); },
   pick: () => pickSheet(),
   start: el => startWizard(el.dataset.id),
@@ -2721,18 +2775,18 @@ const ACT = {
     const old = S.cfg; S.cfg = { o, r, t, d: Date.now() };
     try { S.cfg.b = await GH.test(); }
     catch (e) { S.cfg = old; toast(e.message, true); return; }
-    LS.set('mv.cfg', S.cfg); S.tree = []; S.files = {}; LS.set('mv.tree', []); LS.set('mv.files', {}); S.confSha = null; reindex();
+    LS.set('mv.cfg', S.cfg); S.tree = []; RECENT.clear(); S.files = {}; LS.set('mv.tree', []); LS.set('mv.files', {}); S.confSha = null; reindex();
     closeSheet(); toast('Téléphone relié au centre'); render(); sync(); openPendingEngin();
   },
-  demo() { S.cfg = { demo: true }; LS.set('mv.cfg', S.cfg); S.tree = []; reindex(); render(); sync(true); openPendingEngin(); },
-  demoReset() { if (!confirm('Effacer toutes les données de démo ?')) return; LS.del('mv.demo'); S.tree = []; S.files = {}; LS.set('mv.files', {}); S.outbox = []; LS.set('mv.outbox', []); reindex(); closeSheet(); sync(true); },
-  unlink() { if (!confirm('Délier ce téléphone ? Il faudra le réactiver avec le QR code.')) return; ['mv.cfg', 'mv.tree', 'mv.files'].forEach(LS.del); S.cfg = null; S.tree = []; S.files = {}; reindex(); closeSheet(); render(); },
+  demo() { S.cfg = { demo: true }; LS.set('mv.cfg', S.cfg); S.tree = []; RECENT.clear(); reindex(); render(); sync(true); openPendingEngin(); },
+  demoReset() { if (!confirm('Effacer toutes les données de démo ?')) return; LS.del('mv.demo'); S.tree = []; RECENT.clear(); S.files = {}; LS.set('mv.files', {}); S.outbox = []; LS.set('mv.outbox', []); reindex(); closeSheet(); sync(true); },
+  unlink() { if (!confirm('Délier ce téléphone ? Il faudra le réactiver avec le QR code.')) return; ['mv.cfg', 'mv.tree', 'mv.files'].forEach(LS.del); S.cfg = null; S.tree = []; RECENT.clear(); S.files = {}; reindex(); closeSheet(); render(); },
 
   // assistant
   wQuit() { if (confirm('Quitter la montée ? Elle reste gardée en brouillon quelques heures.')) { saveDraft(); go('home'); } },
   draftDel(el) { if (confirm(`Abandonner la montée du ${veh(el.dataset.id).nom} ? Ce que tu as saisi sera effacé.`)) { draftDrop(el.dataset.id); render(); } },
-  wPrev() { W.step = Math.max(0, W.step - 1); saveDraft(); window.scrollTo(0, 0); S.anim = 'back'; render(); },
-  wNext() { const v = veh(W.vid), st = wSteps(); if (!wValidate(st[W.step], v)) return; W.step++; saveDraft(); window.scrollTo(0, 0); S.anim = 'fwd'; render(); },
+  wPrev() { wAligner(); W.step = Math.max(0, W.step - 1); saveDraft(); window.scrollTo(0, 0); S.anim = 'back'; render(); },
+  wNext() { const v = veh(W.vid), st = wAligner(); if (!wValidate(st[W.step], v)) return; W.step++; saveDraft(); window.scrollTo(0, 0); S.anim = 'fwd'; render(); },
   wSend() {
     const v = veh(W.vid), miss = (v.niveaux || []).filter(k => !W.niv[k] && !W.plein[k]);
     if (miss.length && !confirm('Niveau' + (miss.length > 1 ? 'x' : '') + ' non renseigné' + (miss.length > 1 ? 's' : '') + ' : ' + miss.map(k => (NIVEAUX[k] || { l: k }).l).join(', ') + '.\nValider la montée quand même ?')) return;
@@ -2780,6 +2834,11 @@ const ACT = {
   async adminOk() {
     const pin = $('#pin').value.trim();
     const w = PINLOCK.wait(); if (w) { toast('Trop d’essais : réessaie dans ' + (w > 90 ? Math.ceil(w / 60) + ' min' : w + ' s'), true); return; }
+    // toujours partir des réglages en ligne : sans eux, un téléphone neuf croirait que le centre n'a pas encore de code
+    const sansCode = !S.conf.pin;
+    try { const m = await Promise.race([Store().getMeta('config.json'), sleep(sansCode ? 60e3 : 4e3).then(() => { throw new Error('trop long'); })]); if (m) { S.conf = Object.assign({}, DEFAULT_CONF, m.j); S.confSha = m.s; LS.set('mv.conf', S.conf); cachePut('config.json', m.s, m.j); } }
+    catch (e) { if (sansCode) { toast('Réglages du centre pas encore reçus : réessaie avec du réseau', true); return; } }
+    if (sansCode && S.conf.pin) { ACT.adminAsk(); toast('Un code existe déjà pour ce centre : entre-le', true); return; }
     if (!S.conf.pin) {
       if (pin.length < PIN_MIN) { toast(PIN_MIN + ' caractères minimum', true); return; }
       const c = Object.assign({}, S.conf, { pin: await pinHash(pin) }); if (!await saveConf(c)) return;
@@ -2807,7 +2866,7 @@ const ACT = {
   admPomp: admPompSheet,
   theme(el) { LS.set('mv.theme', el.dataset.t); applyTheme(); render(); },
   startMode: el => startWizard(el.dataset.id, el.dataset.m),
-  toComplete() { W.rapide = false; W.arm.on = null; const st = wSteps(); W.step = st.indexOf('essais'); saveDraft(); S.anim = 'fwd'; render(); },
+  toComplete() { W.rapide = false; W.arm.on = null; W.cle = ''; const st = wSteps(); W.step = st.indexOf('essais'); saveDraft(); S.anim = 'fwd'; render(); },
   bilan: () => bilanSheet(0),
   bilanNav: el => bilanSheet(+el.dataset.o),
   bilanShare() { if (navigator.share) navigator.share({ title: 'Bilan de garde', text: bilanSheet.text }).catch(() => {}); else ACT.bilanCopy(); },
@@ -3001,6 +3060,9 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden && S.
   } catch (e) { setTimeout(() => toast('Lien d’activation invalide', true), 300); }
   history.replaceState(null, '', location.pathname + location.search);
 })();
+
+// lien d'engin ou d'activation ouvert alors que l'appli est déjà à l'écran
+window.addEventListener('hashchange', () => { if (/(engin|activer)=/.test(location.hash)) { if (W) saveDraft(); location.reload(); } });
 
 if (W && S.user) S.view = 'home';
 // photos des montées commencées, relues dans la mémoire du téléphone

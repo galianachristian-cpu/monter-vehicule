@@ -70,19 +70,19 @@ essai('ouverture : mémoire du téléphone abîmée, l’appli s’ouvre quand m
     if (!ok || a.erreurs.length) pannes.push(`${k} (${nom})`); a.erreurs.length = 0; await page.close();
   }
   verifier(!pannes.length, 'appli bloquée avec : ' + pannes.join(', '));
-}, { bugConnu: 'mémoire locale illisible : l’appli peut rester blanche' });
+});
 essai('ouverture : QR code d’un engin', async ({ a }) => {
   let page = await relier(a); await page.close(); page = await a.ouvrir(site.url + '#engin=ccf-002'); await page.waitForSelector('[data-act="startMode"]'); contient(await feuille(page), 'Montée du CCF 002');
 });
 essai('ouverture : lien reçu alors que l’appli est déjà ouverte', async ({ a }) => {
   const page = await relier(a); await page.evaluate(() => { location.hash = '#engin=ccf-002'; }); await page.waitForSelector('[data-act="startMode"]', { timeout: 4000 }); contient(await feuille(page), 'Montée du CCF 002');
-}, { bugConnu: 'un lien d’engin ou d’activation est ignoré si l’appli est déjà ouverte' });
+});
 essai('ouverture : le nom tapé reste là quand les données arrivent', async ({ a, g }) => {
   let lacher; const attente = new Promise(f => { lacher = f; }); g.avant = async (m, r) => { if (r.startsWith('/git/trees')) await attente; };
   const page = await a.ouvrir(site.url + F.lien()); await page.fill('#lg-nom', 'Exemple Zo'); await agir(page, 'lgeq', '[data-e="3"]'); lacher(); await auRepos(page);
   verifier(await page.inputValue('#lg-nom') === 'Exemple Zo', 'le nom tapé a été effacé'); verifier(await page.evaluate(() => document.activeElement.id === 'lg-nom' || !!document.querySelector('#lg-eq button.on')), 'équipe perdue');
   verifier(await page.$('#lg-eq button.on[data-e="3"]'), 'équipe choisie perdue');
-}, { bugConnu: 'première connexion : le nom et l’équipe s’effacent à l’arrivée des données' });
+});
 essai('ouverture : jeton refusé expliqué, puis accès rétabli', async ({ a, g }) => {
   let page = await relier(a); g.refus = true; page = await rouvrir(a, page); await auRepos(page); contient(await appli(page), 'Accès aux données refusé'); contient(await appli(page), 'VSAV 001', 'données gardées');
   g.refus = false; await agir(page, 'sync'); await envoye(page); verifier(!(await appli(page)).includes('refusé'), 'le message reste affiché');
@@ -134,11 +134,11 @@ essai('montée : deux engins commencés en même temps', async ({ a }) => {
 essai('montée : un défaut signalé ailleurs ne fait pas sauter d’étape', async ({ a, g }) => {
   const d = g.poser(...F.defaut('20261230-110000', 'vsav-001', 'mineur', 'Ampoule')), page = await relier(a); await commencer(page, 'vsav-001', 'rapide'); contient(await etape(page), 'connus'); await agir(page, 'wNext'); contient(await etape(page), 'Compteur');
   g.fichiers.delete(d); await page.evaluate(() => sync(true)); await auRepos(page); contient(await etape(page), 'Compteur', 'après l’actualisation : étape sautée');
-}, { bugConnu: 'une étape (le compteur) peut être sautée quand un défaut est réglé ailleurs pendant la montée' });
+});
 essai('montée : la saisie n’est pas coupée par une actualisation', async ({ a }) => {
   const page = await relier(a); await commencer(page, 'vsav-001', 'rapide'); await page.click('#in-km'); await page.keyboard.type('412'); await page.evaluate(() => sync(true)); await auRepos(page); await page.keyboard.type('50');
   verifier(await page.inputValue('#in-km') === '41250', 'clavier coupé en pleine saisie : ' + await page.inputValue('#in-km'));
-}, { bugConnu: 'le clavier se ferme en pleine saisie quand l’appli s’actualise' });
+});
 
 /* ───────── Défauts ───────── */
 essai('défaut : signalé, indisponible, e-mail envoyé, puis réglé', async ({ a, g }) => {
@@ -151,11 +151,11 @@ essai('défaut : deux engins indisponibles de suite, deux e-mails', async ({ a, 
   const c = F.reglages(); c.alerteMail = 'essai@example.org'; g.poser('config.json', c); let n = 0; g.avantMail = () => n++ ? null : new Promise(f => setTimeout(f, 1500));
   const page = await relier(a); await signaler(page, 'ccf-002', 'Pompe', 'indispo'); await envoye(page); await signaler(page, 'vsav-001', 'Frein', 'indispo'); await envoye(page); await page.waitForFunction(() => !mailRetry.run); await page.waitForTimeout(200);
   verifier(g.mails.length === 2, g.mails.length + ' e-mail envoyé sur 2');
-}, { bugConnu: 'alerte e-mail perdue si deux engins deviennent indisponibles coup sur coup' });
+});
 essai('défaut : réglé, mais GitHub en panne au mauvais moment', async ({ a, g }) => {
   g.poser(...F.defaut('20261230-110000', 'ccf-002', 'majeur', 'Fuite')); const page = await relier(a); g.avant = m => m === 'DELETE' ? { status: 503, json: {} } : null; await page.evaluate(() => { const v = setTimeout; window.setTimeout = (f, t) => v(f, Math.min(t, 50)); });
   await aller(page, 'defauts'); await agir(page, 'ano'); await agir(page, 'anoResolve'); await auRepos(page); g.avant = null; await page.evaluate(() => sync(true)); await envoye(page); verifier(!g.liste('anomalies/ouvertes/').length, 'le défaut réglé est resté ouvert pour tout le monde');
-}, { bugConnu: 'un défaut réglé peut rester ouvert si GitHub est en panne au moment de l’effacer' });
+});
 essai('défaut : déjà connu, constaté réglé pendant la montée', async ({ a, g }) => {
   g.poser(...F.defaut('20261230-110000', 'vsav-001', 'mineur', 'Ampoule')); const page = await relier(a); await commencer(page, 'vsav-001', 'rapide'); contient(await appli(page), 'Ampoule'); await agir(page, 'anc', '[data-s="regle"]'); await agir(page, 'wNext'); await page.fill('#in-km', '41260'); await agir(page, 'wNext'); await agir(page, 'wNext'); await agir(page, 'wSend'); await envoye(page);
   verifier(!g.liste('anomalies/ouvertes/').length && g.liste('anomalies/resolues/').length === 1 && g.lire(g.liste('controles/2027/01/')[0]).regles[0] === 'Ampoule', 'mal réglé');
@@ -175,17 +175,24 @@ essai('réseau : coupure au milieu de l’envoi, rien en double', async ({ a, g 
 });
 essai('réseau : connexion qui ne répond plus, l’appli s’en remet', async ({ a, g }) => {
   const page = await relier(a); g.muet = true; await page.evaluate(() => { sync(true); }); await page.clock.fastForward(5 * 60e3); await page.waitForTimeout(300); g.muet = false; await page.evaluate(() => sync(true)); await page.waitForFunction(() => !S.syncing && S.online, null, { timeout: 3000 });
-}, { bugConnu: 'une connexion qui ne répond plus bloque les envois jusqu’au redémarrage de l’appli' });
+});
 essai('réseau : un envoi refusé ne bloque pas les suivants', async ({ a, g }) => {
   const page = await relier(a); g.avant = (m, r) => m === 'PUT' && /ccf-002/.test(r) ? { status: 413, json: {} } : null; await signaler(page, 'ccf-002', 'Bloqué'); await auRepos(page); await signaler(page, 'vsav-001', 'Important'); await page.evaluate(() => flush()); await auRepos(page); await page.evaluate(() => flush()); await auRepos(page);
   verifier(g.liste('anomalies/ouvertes/').some(p => /vsav-001/.test(p)), 'le défaut suivant n’est jamais parti'); verifier(await page.evaluate(() => S.outbox.length) === 1, 'l’envoi refusé a été jeté');
   g.avant = null; await page.evaluate(() => flush()); await envoye(page); verifier(g.liste('anomalies/ouvertes/').length === 2, 'l’envoi refusé n’est pas reparti');
-}, { bugConnu: 'un seul envoi refusé bloque tous les suivants' });
+});
+essai('réseau : défaut refusé puis réglé sur le même téléphone, tout finit par passer', async ({ a, g }) => {
+  const page = await relier(a); g.avant = (m, r) => m === 'PUT' && /ccf-002/.test(r) ? { status: 413, json: {} } : null; await signaler(page, 'ccf-002', 'Bloqué'); await auRepos(page); await agir(page, 'ano'); await agir(page, 'anoResolve'); await auRepos(page);
+  verifier(await page.evaluate(() => S.outbox.length) === 2, 'le règlement est parti avant le défaut'); g.avant = null; await page.evaluate(() => flush()); await envoye(page); verifier(!g.liste('anomalies/ouvertes/').length && g.liste('anomalies/resolues/').length === 1, 'le défaut réglé est revenu');
+});
+essai('réseau : envoi retenté tout seul au bout d’une minute', async ({ a, g }) => {
+  const page = await relier(a); g.panne = true; await signaler(page, 'ccf-002', 'Fuite'); await auRepos(page); g.panne = false; await page.clock.fastForward(61e3); await envoye(page); verifier(g.liste('anomalies/ouvertes/').length === 1, 'pas renvoyé');
+});
 essai('réseau : une montée envoyée pendant l’actualisation reste affichée', async ({ a, g }) => {
   const page = await relier(a); await commencer(page, 'vsav-001', 'rapide'); await page.fill('#in-km', '41500'); await agir(page, 'wNext'); await agir(page, 'wNext');
   let lacher; const attente = new Promise(f => { lacher = f; }), vieille = [...g.fichiers].map(([p, f]) => ({ path: p, type: 'blob', sha: f.s })); g.avant = async (m, r) => { if (r.startsWith('/git/trees')) { await attente; return { status: 200, json: { tree: vieille } }; } };
   await page.evaluate(() => { sync(true); }); await agir(page, 'wSend'); await page.waitForFunction(() => !S.outbox.length && !S.flushing); lacher(); await auRepos(page); await agir(page, 'nav', '[data-v="home"]'); contient(await appli(page), '1/3', 'la montée qui vient de partir a disparu');
-}, { bugConnu: 'une montée tout juste envoyée peut disparaître de l’écran jusqu’à l’actualisation suivante' });
+});
 essai('réseau : appli ouverte sans réseau grâce à la copie du téléphone', async ({ a, g }) => {
   let page = await relier(a); await page.evaluate(() => navigator.serviceWorker.ready); await page.waitForFunction(async () => { for (const k of await caches.keys()) if (await (await caches.open(k)).match('./calendriers.js')) return true; });
   g.panne = true; site.etat.panne = 503; try { await a.ctx.setOffline(true); page = await rouvrir(a, page); await auRepos(page); contient(await appli(page), 'VSAV 001', 'hors ligne'); } finally { site.etat.panne = 0; await a.ctx.setOffline(false); }
@@ -193,7 +200,7 @@ essai('réseau : appli ouverte sans réseau grâce à la copie du téléphone', 
 essai('réseau : site en panne, la copie du téléphone n’est pas remplacée par la page d’erreur', async ({ a }) => {
   let page = await relier(a); await page.evaluate(() => navigator.serviceWorker.ready); await page.waitForFunction(async () => navigator.serviceWorker.controller && (await caches.match('./index.html')));
   try { site.etat.panne = 503; page = await rouvrir(a, page); contient(await page.innerText('body'), 'VSAV 001', 'pendant la panne du site'); } finally { site.etat.panne = 0; }
-}, { copieAppli: true, bugConnu: 'si le site est en panne, la page d’erreur remplace la copie de l’appli gardée sur le téléphone' });
+}, { copieAppli: true });
 
 /* ───────── Bilan et pages ───────── */
 essai('pages : toutes s’ouvrent, avec et sans données', async ({ a, g }) => {
@@ -206,7 +213,7 @@ essai('pages : toutes s’ouvrent, avec et sans données', async ({ a, g }) => {
 essai('bilan : garde en cours et garde précédente, à cheval sur deux mois', async ({ a, g }) => {
   g.poser(...F.montee('20270101-200000', 'vsav-001', 41200)); const page = await relier(a); await agir(page, 'bilan'); await page.waitForSelector('[data-act="bilanShare"]'); contient(await feuille(page), 'du 01/01 au 08/01'); contient(await feuille(page), '1/3');
   await agir(page, 'bilanNav', '[data-o="-1"]'); await page.waitForSelector('[data-act="bilanShare"]'); const t = await feuille(page); contient(t, 'du 25/12 au 01/01', 'garde précédente'); contient(t, '41\u202f000', 'montée du 26 décembre');
-}, { bugConnu: 'le bilan de la garde précédente est faux quand elle est à cheval sur deux mois' });
+});
 
 /* ───────── Responsable ───────── */
 essai('responsable : mauvais code, verrouillage, puis bon code', async ({ a }) => {
@@ -217,13 +224,13 @@ essai('responsable : chaque écran s’ouvre', async ({ a }) => {
   const page = await relier(a); await responsable(page); for (const x of ['admVeh', 'admPomp', 'evList', 'bibAdm', 'admCentre', 'admLink', 'admPlan', 'admLabels', 'admExport', 'admConn']) { await agir(page, x); await page.waitForFunction(() => !document.querySelector('#layer .sk') && document.getElementById('layer').innerText.length > 30).catch(() => { throw new Error('écran vide : ' + x); }); verifier(!cassé(await feuille(page)), 'écran cassé : ' + x); await page.locator('#layer [data-act="close"].btn').last().click(); }
 });
 essai('responsable : ajout d’un pompier pendant qu’un autre appareil change les réglages', async ({ a, g }) => {
-  const page = await relier(a); await responsable(page); const c = g.lire('config.json'); c.alerteMail = 'essai@example.org'; c.vehicules[0].plaque = 'BB-999-BB'; g.poser('config.json', c);
-  await agir(page, 'admPomp'); await page.fill('#pp-nom', 'Inventé Max'); await agir(page, 'ppAdd'); await page.waitForFunction(() => /Inventé Max/.test(document.getElementById('pp-list').innerText)); const r = g.lire('config.json'); verifier(r.pompiers.length === 3, 'pompier non ajouté'); verifier(r.alerteMail === 'essai@example.org' && r.vehicules[0].plaque === 'BB-999-BB', 'les réglages faits sur l’autre appareil ont été effacés');
-}, { bugConnu: 'deux responsables en même temps : le second efface les réglages du premier' });
+  const page = await relier(a); await responsable(page); const c = g.lire('config.json'); c.alerteMail = 'essai@example.org'; c.vehicules[0].plaque = 'BB-999-BB'; c.pompiers.push({ nom: 'Ailleurs Ana', grade: '', fdf: '', comp: [] }); g.poser('config.json', c);
+  await agir(page, 'admPomp'); await page.fill('#pp-nom', 'Inventé Max'); await agir(page, 'ppAdd'); await page.waitForFunction(() => /Inventé Max/.test(document.getElementById('pp-list').innerText)); const r = g.lire('config.json'); verifier(r.pompiers.map(x => x.nom).join() === 'Exemple Zoé,Modèle Léo,Ailleurs Ana,Inventé Max', 'liste des pompiers : ' + r.pompiers.map(x => x.nom)); verifier(r.alerteMail === 'essai@example.org' && r.vehicules[0].plaque === 'BB-999-BB', 'les réglages faits sur l’autre appareil ont été effacés');
+});
 essai('responsable : réglages pas encore reçus, le code du centre ne peut pas être remplacé', async ({ a, g }) => {
   let coupe = true; g.avant = (m, r) => coupe && r.startsWith('/git/trees') ? { status: 500, json: {} } : null; const page = await a.ouvrir(site.url + F.lien()); await seNommer(page); await auRepos(page); await aller(page, 'reglages'); await agir(page, 'adminAsk'); await page.fill('#pin', 'pirate-01'); await agir(page, 'adminOk'); await page.waitForSelector('.toast'); await page.waitForTimeout(600);
   const c = g.lire('config.json'); verifier(c.centre === 'Centre Essai' && c.pompiers.length === 2, 'tous les réglages du centre ont été remplacés par ceux d’origine'); verifier(c.pin === F.reglages().pin && !(await page.evaluate(() => S.admin)), 'code du responsable remplacé');
-}, { bugConnu: 'sur un téléphone qui n’a pas encore reçu les réglages, n’importe qui peut remplacer le code et tous les réglages' });
+});
 essai('responsable : premier code d’un centre tout neuf', async ({ a, g }) => {
   g.fichiers.clear(); const page = await relier(a); await responsable(page, 'nouveau-01'); verifier(/^v2\$/.test(g.lire('config.json').pin), 'code non enregistré en empreinte');
 });
