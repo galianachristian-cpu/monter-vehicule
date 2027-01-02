@@ -65,3 +65,12 @@ Réglages › Espace responsable › Centre et garde : renseigner l'adresse, pui
 - Une vraie séparation des droits (téléphone = « ajouter une montée » seulement) demanderait un petit serveur intermédiaire qui garde le jeton.
 
 Fichiers : `index.html` (l'appli), `fat.js` (fiches armement type), `bibliotheque.js` (bibliothèque numérique), `calendriers.js` (tournée des calendriers), `sw.js` (hors ligne), `manifest.webmanifest` + icônes (installation sur l'écran d'accueil).
+
+## Tests automatiques (`tests/`)
+
+À lancer avant chaque fusion dans `main` : `NODE_PATH=/opt/node22/lib/node_modules node tests/monter.cjs` (un mot en plus ne lance que les essais dont le titre le contient). GitHub les relance sur chaque pull request : ne pas fusionner s'ils échouent.
+
+- `monter.cjs` : les essais (téléphone neuf et **déjà servi**, montées, défauts, sans réseau, responsable, calendriers). `faux-github.cjs` : faux dépôt de données et personnes inventées ; le navigateur de test ne peut joindre que cet ordinateur. **Jamais de vraie donnée dedans.**
+- Nouvelle fonction ou bug corrigé : ajouter un essai.
+- `bugConnu` sur un essai : bug trouvé, pas encore corrigé. La marque est à retirer avec la correction (le test échoue tant qu'elle reste).
+- Tester une autre version : `MV_RACINE=<dossier> node tests/monter.cjs`.

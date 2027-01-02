@@ -1,0 +1,27 @@
+# Ouvre l'appli dans un vrai navigateur et vérifie ce dont les pompiers et le responsable se servent (tests/monter.cjs).
+# Faux dépôt de données et personnes inventées : le vrai dépôt n'est jamais contacté.
+# N'a aucun effet sur la publication du site : en cas d'échec, ne pas fusionner dans main.
+name: Tests de Montée en véhicule
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    name: Montées, défauts, hors réseau
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --no-save playwright@1.63.0
+      - run: npx playwright install --with-deps chromium
+      - run: node tests/monter.cjs
